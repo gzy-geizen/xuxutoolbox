@@ -2,11 +2,11 @@
 
 一个本地运行、不联网的 Android 小工具，目前主要功能是**自动跳过 App 开屏广告**。
 
-当前正式版：**1.2.8**（versionCode 11）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前正式版：**1.3.0**（versionCode 12）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 - 不申请网络权限，不上传任何数据
 - 默认「试运行」：只记录候选、不真正点击；确认无误后再关闭
-- 内置常见 App 规则，也支持自己抓取广告页、点一下「跳过」生成规则
+- 内置 155 个 App 的开屏规则（源自 GKD 社区订阅精简，详见「规则来源与借鉴声明」），也支持自己抓取广告页、点一下「跳过」生成规则
 - 规则工坊内置**使用说明**，照着顺序做，不用看懂节点树
 - 手账风格界面，支持深色模式
 
@@ -16,7 +16,8 @@
 
 打开 App 出现开屏广告时，自动识别「跳过 / 关闭」并点击。
 
-- 内置贴吧、QQ 浏览器、中国移动、中国广电、12306、迅雷等 App 的专属规则；没有专属规则的 App 用通用「跳过」兜底。
+- 内置约 237 条开屏规则、覆盖 155 个 App（来自 GKD 兼容规则包），没有专属规则的 App 用通用「跳过」兜底。
+- 内置贴吧、QQ 浏览器、中国移动、中国广电、12306、迅雷等 App 的专属规则同样保留。
 - 严格模式：只用 App 专属规则（含你自建的），不用通用兜底；也可以只对某个 App 单独设置。
 - 默认开启「试运行」：只记录候选、不真正点击；确认候选无误后再关闭。
 - 点击前会做安全检查：包名、启动时间窗、冷却时间、每窗口点击次数。
@@ -124,7 +125,7 @@ gradlew.bat :app:assembleDebug
 gradlew.bat :app:testDebugUnitTest
 ```
 
-当前共 220 个 JVM 单元测试。
+当前共 227 个 JVM 单元测试。
 
 ### Release 签名
 
@@ -149,10 +150,26 @@ keyPassword=******
 app/                主应用（Compose UI、无障碍服务、规则引擎）
 fakead/             测试桩：模拟开屏广告，用于验证跳过逻辑
 gradle/             Gradle wrapper 与版本目录
-tools/              规则签名小工具
+tools/              规则签名小工具；tools/gkd 为 GKD 规则精简脚本
 screenshots/        README 截图
-CHANGELOG.md        版本变更记录（本文件）
+CHANGELOG.md        版本变更记录
+app/src/main/assets/rules/gkd-splash.json  内置的 GKD 精简开屏规则（个人自用来源，见声明）
 ```
+
+## 规则来源与借鉴声明（重要）
+
+本项目的「自动跳过开屏广告」能力**借鉴并兼容**了开源项目 **GKD**（[gkd-kit/gkd](https://github.com/gkd-kit/gkd)）的规则设计思路与选择器语法：
+
+- 本项目**没有复制 GKD 的源代码**，规则解析与匹配由本项目独立实现；
+- GKD 使用 GPL-3.0 许可证，本项目代码仍为 Apache-2.0，两者互不包含。
+
+内置的开屏广告规则来自第三方 GKD 规则订阅 **AIsouler/GKD_subscription**（[仓库](https://github.com/AIsouler/GKD_subscription)），经精简后用于本项目：
+
+- 只保留原订阅中分类为「开屏广告」的规则组（157 组 / 237 条，覆盖 155 个 App）；
+- 去掉重复规则、纯结构规则等条目；
+- **规则版权归原订阅作者所有**，本项目仅按原作者要求注明来源；
+- 若原作者不同意再分发，请停止分发并删除 `app/src/main/assets/rules/gkd-splash.json`；
+- 需要完整分类与最新规则，请直接使用 GKD 原版及其订阅。
 
 ## 隐私与安全
 
@@ -169,6 +186,8 @@ CHANGELOG.md        版本变更记录（本文件）
 
 - Kotlin、Jetpack Compose、kotlinx.serialization 等，遵循各自 Apache-2.0 等开源许可
 - 设计思路参考过开源项目 SKIP 的规则组织方式，但**未复制其 GPL 代码**；本项目代码为独立实现
+- 规则与选择器兼容能力借鉴自开源项目 **GKD**（GPL-3.0），仅借鉴设计并独立实现，未复制代码
+- 内置开屏规则来自第三方订阅 **AIsouler/GKD_subscription**，版权归原作者（见上文「规则来源与借鉴声明」）
 
 ## License
 

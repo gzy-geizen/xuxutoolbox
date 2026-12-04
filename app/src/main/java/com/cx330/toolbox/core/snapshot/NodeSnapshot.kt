@@ -37,6 +37,8 @@ data class NodeSnapshot(
     val bounds: Bounds = Bounds(),
     val depth: Int = 0,
     val indexInParent: Int = 0,
+    /** AccessibilityNodeInfo.childCount 的原值；-1 表示未知（用 children.size 兜底）。 */
+    val childCount: Int = -1,
     val packageName: String = "",
     val children: List<NodeSnapshot> = emptyList(),
 ) {

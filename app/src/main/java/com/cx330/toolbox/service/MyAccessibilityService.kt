@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.cx330.toolbox.core.debug.Diagnostics
+import com.cx330.toolbox.core.gkd.GkdEngine
 import com.cx330.toolbox.core.inspect.WindowCapture
 import com.cx330.toolbox.core.health.FrozenAlertNotifier
 import com.cx330.toolbox.core.health.HealthCheckScheduler
@@ -37,6 +38,8 @@ class MyAccessibilityService : AccessibilityService() {
     private var pipeline: SplashPipeline? = null
     @Volatile
     private var engine: RuleEngine? = null
+    @Volatile
+    private var gkdEngine: GkdEngine? = null
     private var moduleManager: ModuleManager? = null
     private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -51,9 +54,10 @@ class MyAccessibilityService : AccessibilityService() {
         WindowCapture.register(this) { lastActivityName }
 
         engine = loadRuleEngine()
+        gkdEngine = loadGkdEngine()
         val configStore = ConfigStore(this)
         moduleManager = ModuleManager(
-            modules = listOf(SkipSplashModule { engine }, ShakeFallbackModule()),
+            modules = listOf(SkipSplashModule({ engine }, { gkdEngine }), ShakeFallbackModule()),
             isEnabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
         )
         pipeline = SplashPipeline(this) { moduleManager }
@@ -108,7 +112,8 @@ class MyAccessibilityService : AccessibilityService() {
     /** 规则工坊保存后调用：不重启服务也重新加载规则。 */
     fun reloadRules() {
         engine = loadRuleEngine()
-        Log.i(TAG, "rules reloaded: engineReady=${engine != null}")
+        gkdEngine = loadGkdEngine()
+        Log.i(TAG, "rules reloaded: engineReady=${engine != null} gkdReady=${gkdEngine != null}")
     }
 
     override fun onDestroy() {
@@ -130,11 +135,34 @@ class MyAccessibilityService : AccessibilityService() {
         pipeline = null
         moduleManager = null
         engine = null
+        gkdEngine = null
         // 只撤「运行状态」通知（1001）；前台服务通知（1000）必须由前台服务自己处理
         NotificationHelper.cancelStatus(this)
         // S9：断开时立刻提醒（后台启动 Activity 受限，只能通知点按跳转）
         DisconnectNotifier.show(this)
         return super.onUnbind(intent)
+    }
+
+    private fun loadGkdEngine(): GkdEngine? {
+        return try {
+            val text = assets.open(GKD_ASSET).bufferedReader().use { it.readText() }
+            val engine = GkdEngine.load(text)
+            if (engine == null) {
+                Log.e(TAG, "gkd rules failed to load: decode error")
+            } else {
+                Log.i(
+                    TAG,
+                    "gkd rules loaded: apps=" + engine.ruleAppCount() +
+                        " rules=" + engine.loadedRules +
+                        " dropped=" + engine.droppedRules +
+                        " errors=" + engine.loadErrors,
+                )
+            }
+            engine
+        } catch (e: Exception) {
+            Log.e(TAG, "gkd rules load failed", e)
+            null
+        }
     }
 
     private fun loadRuleEngine(): RuleEngine? {
@@ -184,5 +212,6 @@ class MyAccessibilityService : AccessibilityService() {
 
         const val TAG = "CX330"
         private val RULE_FILES = listOf("rules/builtin.json", "rules/sdk.json")
+        private const val GKD_ASSET = "rules/gkd-splash.json"
     }
 }

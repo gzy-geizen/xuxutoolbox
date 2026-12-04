@@ -22,6 +22,8 @@ data class ModuleDecision(
     val action: RuleAction,
     /** 规则声明的执行护栏；由流水线交给 SafetyGate 与全局上限合并执行。 */
     val guard: Guard = Guard(),
+    /** 决策来源：rule=自有规则；gkd=内置 GKD 兼容规则。 */
+    val source: String = "rule",
 )
 
 /**

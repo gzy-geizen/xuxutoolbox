@@ -62,6 +62,6 @@ class ShakeFallbackModuleTest {
 
     @Test
     fun `优先级低于正式规则模块`() {
-        assertTrue(module.priority < SkipSplashModule { null }.priority)
+        assertTrue(module.priority < SkipSplashModule(engineProvider = { null }).priority)
     }
 }

@@ -1,0 +1,153 @@
+package com.cx330.toolbox.core.gkd
+
+import com.cx330.toolbox.core.snapshot.Bounds
+import com.cx330.toolbox.core.snapshot.NodeSnapshot
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class GkdEngineTest {
+
+    private fun tree(): NodeSnapshot {
+        val skip = NodeSnapshot(
+            viewId = "com.test:id/skip",
+            className = "android.widget.TextView",
+            text = "跳过 5",
+            clickable = true,
+            visibleToUser = true,
+            bounds = Bounds(900, 100, 1000, 160),
+            depth = 2,
+            indexInParent = 0,
+            childCount = 0,
+            packageName = "com.test",
+        )
+        val ad = NodeSnapshot(
+            className = "android.widget.ImageView",
+            contentDescription = "广告",
+            visibleToUser = true,
+            bounds = Bounds(0, 0, 1080, 2400),
+            depth = 2,
+            indexInParent = 1,
+            childCount = 0,
+            packageName = "com.test",
+        )
+        val frame = NodeSnapshot(
+            className = "android.widget.FrameLayout",
+            bounds = Bounds(0, 0, 1080, 2400),
+            depth = 1,
+            indexInParent = 0,
+            childCount = 2,
+            packageName = "com.test",
+            children = listOf(skip, ad),
+        )
+        return NodeSnapshot(
+            className = "android.widget.FrameLayout",
+            bounds = Bounds(0, 0, 1080, 2400),
+            depth = 0,
+            indexInParent = 0,
+            childCount = 1,
+            packageName = "com.test",
+            children = listOf(frame),
+        )
+    }
+
+    @Test
+    fun parsesRepresentativeSelectors() {
+        val selectors = listOf(
+            "[text*=\"跳过\"][text.length<10][width<500 && height<300][visibleToUser=true]",
+            "@[name$=\"View\" || name$=\"LinearLayout\"][clickable=true][childCount<2] - [text=\"互动广告\"]",
+            "@View[text=null][clickable=true][childCount=0][visibleToUser=true][width<200&&height<200] +(1,2) TextView[index=parent.childCount.minus(1)][childCount=0]",
+            "FrameLayout > FrameLayout[childCount>2][text=null][desc=null] > @View[text=null][clickable=true]",
+            "([text*=\"跳过\"][text.length<10]) || ([visibleToUser=true][text*=\"跳过\"])",
+            "[text~=\"(?is).*skip.*\"][!(text=\"帮助\")][text!*=\"视频\"]",
+        )
+        for (source in selectors) {
+            GkdSelectorParser.parse(source)
+        }
+    }
+
+    @Test
+    fun matchesSimpleAttributeSelector() {
+        val index = GkdSnapshotIndex(tree())
+        val selector = GkdSelectorParser.parse(
+            "[text*=\"跳过\"][text.length<10][width<500 && height<300][visibleToUser=true]",
+        )
+        val hit = GkdSelectorMatcher.match(selector, index)
+        assertNotNull(hit)
+        assertEquals("跳过 5", hit!!.text)
+    }
+
+    @Test
+    fun matchesRelationAndAtMarker() {
+        val index = GkdSnapshotIndex(tree())
+        val selector = GkdSelectorParser.parse("FrameLayout > @TextView[text*=\"跳过\"]")
+        val hit = GkdSelectorMatcher.match(selector, index)
+        assertNotNull(hit)
+        assertEquals("android.widget.TextView", hit!!.className)
+    }
+
+    @Test
+    fun rejectsBroadSelectorOnWrongTree() {
+        val index = GkdSnapshotIndex(tree())
+        val selector = GkdSelectorParser.parse("[text=\"确定\"]")
+        assertNull(GkdSelectorMatcher.match(selector, index))
+    }
+
+    @Test
+    fun positionEvaluator() {
+        val nodeBounds = Bounds(0, 0, 100, 100)
+        val screen = Bounds(0, 0, 1000, 2000)
+        val position = GkdPosition(left = "width * 0.5", top = "width * 0.25")
+        val ratios = GkdPositionEvaluator.ratios(position, nodeBounds, screen)
+        assertNotNull(ratios)
+        assertEquals(0.05f, ratios!!.first, 0.0001f)
+        assertEquals(0.0125f, ratios.second, 0.0001f)
+    }
+
+    private fun findAsset(): File? {
+        var dir = File(System.getProperty("user.dir"))
+        repeat(6) {
+            for (rel in listOf("app/src/main/assets/rules/gkd-splash.json", "src/main/assets/rules/gkd-splash.json")) {
+                val candidate = File(dir, rel)
+                if (candidate.exists()) return candidate
+            }
+            dir = dir.parentFile ?: return null
+        }
+        return null
+    }
+
+    @Test
+    fun realAssetCompiles() {
+        val file = findAsset()
+        assertNotNull("asset missing from " + System.getProperty("user.dir"), file)
+        val engine = GkdEngine.load(file!!.readText())
+        assertNotNull(engine)
+        assertEquals("dropped rules: " + engine!!.loadErrors, 0, engine.droppedRules)
+        assertEquals(true, engine.loadedRules >= 230)
+        assertEquals(true, engine.ruleAppCount() >= 150)
+    }
+
+    @Test
+    fun engineMatchesRuleWithGuard() {
+        val json = """
+            {"format":"xuxutoolbox-gkd-splash","formatVersion":1,
+             "source":{"name":"test","version":1},
+             "globalGroups":[],
+             "apps":[{"pkg":"com.test","name":"测试","groups":[
+               {"key":0,"name":"开屏广告","actionMaximum":1,"matchTime":10000,"resetMatch":"app",
+                "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]}
+             ]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val root = tree()
+        val first = engine!!.match("com.test", null, 1_000L, root, root.bounds, 1_000L)
+        assertNotNull(first)
+        assertEquals("gkd:开屏广告#0", first!!.ruleId)
+        // actionMaximum=1：同一 App 内第二次不应再命中
+        val second = engine.match("com.test", null, 1_100L, root, root.bounds, 1_100L)
+        assertNull(second)
+    }
+}

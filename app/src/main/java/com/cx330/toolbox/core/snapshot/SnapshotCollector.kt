@@ -69,6 +69,7 @@ class SnapshotCollector(
                 bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
                 depth = depth,
                 indexInParent = index,
+                childCount = node.childCount,
                 packageName = node.packageName?.toString() ?: "",
                 children = children,
             )
@@ -99,6 +100,7 @@ class SnapshotCollector(
                 bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
                 depth = depth,
                 indexInParent = index,
+                childCount = node.childCount,
                 packageName = node.packageName?.toString() ?: "",
             )
         }

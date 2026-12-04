@@ -21,3 +21,5 @@ out/
 dist/
 logs/
 .ai/
+
+tools/gkd/node_modules/
