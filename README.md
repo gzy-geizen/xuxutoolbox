@@ -2,7 +2,7 @@
 
 一个本地运行、不联网的 Android 小工具，目前主要功能是**自动跳过 App 开屏广告**。
 
-当前正式版：**1.2.8**（versionCode 11）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)。
+当前正式版：**1.2.8**（versionCode 11）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 - 不申请网络权限，不上传任何数据
 - 默认「试运行」：只记录候选、不真正点击；确认无误后再关闭
@@ -37,6 +37,39 @@
 
 两个功能共用同一个无障碍服务；关闭「跳过开屏广告」模块后，规则工坊里的规则不会执行，但服务和工坊仍可正常使用。
 
+### 规则工坊操作步骤
+
+```text
+① 打开会出开屏广告的 App，把广告停在屏幕上
+          ↓
+② 回到 须须工具箱 → 规则工坊 → 点「5 秒后抓取」
+          ↓
+③ 立刻切回那个 App，广告页留在前台
+   （5 秒后自动抓取节点树 + 截图；倒计时期间别切走）
+          ↓
+④ 回到规则工坊，打开这条抓取记录
+          ↓
+⑤ 在截图上点你平时点「跳过 / 关闭」的位置
+   绿色框 = 程序推荐的候选；下方显示匹配方式与相对比例
+          ↓
+⑥ 确认动作：能重新定位 → 「点击节点」
+            纯图片广告 → 「按比例点击」
+          ↓
+⑦ 保存规则，先保持「试运行」
+          ↓
+⑧ 日志出现 dry_run / clicked 且位置正确 → 关闭试运行
+```
+
+如果抓取或跳过没生效，按这个顺序检查：
+
+1. 无障碍服务是否在**系统设置**里开启（不是只在本 App 里打开）；
+2. 抓取前是否先打开了目标 App 的广告页；
+3. 5 秒倒计时期间是否切回了目标 App；
+4. 目标 App 是否在「应用列表」里被关闭；
+5. 是否保持试运行、日志里有没有 `user.` 规则记录。
+
+最完整、带截图的说明在 App 内：**规则工坊 → 右上角「使用说明」**。
+
 ## 功能截图
 
 | 首页 | 跳过开屏广告 |
@@ -61,6 +94,12 @@
 
 用户可以在「规则工坊」里抓取广告页，直接在截图上点「跳过」的位置，生成一条本地规则。
 
+## 版本记录
+
+- 完整变更日志：[CHANGELOG.md](CHANGELOG.md)
+- 每个版本的安装包：[Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)
+- 版本号对齐规则：README 顶部的「当前正式版」、git tag（`vX.Y.Z`）、GitHub Release 标题，三处必须一致。
+
 ## 环境要求
 
 - Android Studio（或 Android SDK），compileSdk 37、targetSdk 36、minSdk 31
@@ -84,6 +123,8 @@ gradlew.bat :app:assembleDebug
 ```bash
 gradlew.bat :app:testDebugUnitTest
 ```
+
+当前共 220 个 JVM 单元测试。
 
 ### Release 签名
 
@@ -110,6 +151,7 @@ fakead/             测试桩：模拟开屏广告，用于验证跳过逻辑
 gradle/             Gradle wrapper 与版本目录
 tools/              规则签名小工具
 screenshots/        README 截图
+CHANGELOG.md        版本变更记录（本文件）
 ```
 
 ## 隐私与安全
