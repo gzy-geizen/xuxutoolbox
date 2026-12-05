@@ -45,6 +45,7 @@ data class GkdApp(
 data class GkdGroup(
     val key: Int = 0,
     val name: String = "",
+    val category: String? = null,
     val actionDelay: Long? = null,
     val actionCd: Long? = null,
     val actionMaximum: Int? = null,

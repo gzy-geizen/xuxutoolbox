@@ -39,6 +39,8 @@ class MyAccessibilityService : AccessibilityService() {
     private var engine: RuleEngine? = null
     @Volatile
     private var gkdEngine: GkdEngine? = null
+    @Volatile
+    private var gkdInAppEngine: GkdEngine? = null
     private var moduleManager: ModuleManager? = null
     private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -53,13 +55,14 @@ class MyAccessibilityService : AccessibilityService() {
         WindowCapture.register(this) { lastActivityName }
 
         engine = loadRuleEngine()
-        gkdEngine = loadGkdEngine()
+        gkdEngine = loadGkdEngine(GKD_ASSET)
+        gkdInAppEngine = loadGkdEngine(GKD_INAPP_ASSET)
         val configStore = ConfigStore(this)
         moduleManager = ModuleManager(
             modules = listOf(SkipSplashModule({ engine }, { gkdEngine })),
             isEnabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
         )
-        pipeline = SplashPipeline(this) { moduleManager }
+        pipeline = SplashPipeline(this, { moduleManager }, { gkdInAppEngine })
 
         // HyperOS 会冻结普通后台进程，用前台服务把优先级抬起来（S4 实测需要）。
         // 前台服务起不来时（Android 12+ 后台限制）退回普通常驻通知。
@@ -111,8 +114,12 @@ class MyAccessibilityService : AccessibilityService() {
     /** 规则工坊保存后调用：不重启服务也重新加载规则。 */
     fun reloadRules() {
         engine = loadRuleEngine()
-        gkdEngine = loadGkdEngine()
-        Log.i(TAG, "rules reloaded: engineReady=${engine != null} gkdReady=${gkdEngine != null}")
+        gkdEngine = loadGkdEngine(GKD_ASSET)
+        gkdInAppEngine = loadGkdEngine(GKD_INAPP_ASSET)
+        Log.i(
+            TAG,
+            "rules reloaded: engineReady=${engine != null} gkdReady=${gkdEngine != null} gkdInAppReady=${gkdInAppEngine != null}",
+        )
     }
 
     override fun onDestroy() {
@@ -135,6 +142,7 @@ class MyAccessibilityService : AccessibilityService() {
         moduleManager = null
         engine = null
         gkdEngine = null
+        gkdInAppEngine = null
         // 只撤「运行状态」通知（1001）；前台服务通知（1000）必须由前台服务自己处理
         NotificationHelper.cancelStatus(this)
         // S9：断开时立刻提醒（后台启动 Activity 受限，只能通知点按跳转）
@@ -142,16 +150,16 @@ class MyAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    private fun loadGkdEngine(): GkdEngine? {
+    private fun loadGkdEngine(asset: String): GkdEngine? {
         return try {
-            val text = assets.open(GKD_ASSET).bufferedReader().use { it.readText() }
+            val text = assets.open(asset).bufferedReader().use { it.readText() }
             val engine = GkdEngine.load(text)
             if (engine == null) {
-                Log.e(TAG, "gkd rules failed to load: decode error")
+                Log.e(TAG, "gkd rules failed to load: " + asset)
             } else {
                 Log.i(
                     TAG,
-                    "gkd rules loaded: apps=" + engine.ruleAppCount() +
+                    asset + " loaded: apps=" + engine.ruleAppCount() +
                         " rules=" + engine.loadedRules +
                         " dropped=" + engine.droppedRules +
                         " errors=" + engine.loadErrors,
@@ -212,5 +220,6 @@ class MyAccessibilityService : AccessibilityService() {
         const val TAG = "CX330"
         private val RULE_FILES = listOf("rules/builtin.json", "rules/sdk.json")
         private const val GKD_ASSET = "rules/gkd-splash.json"
+        private const val GKD_INAPP_ASSET = "rules/gkd-inapp.json"
     }
 }

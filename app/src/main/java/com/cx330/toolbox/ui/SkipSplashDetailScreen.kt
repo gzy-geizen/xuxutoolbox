@@ -83,6 +83,7 @@ fun SkipSplashDetailScreen(
     val config = remember { ConfigStore(context) }
     var serviceEnabled by remember { mutableStateOf(AccessibilityUtils.isServiceEnabled(context)) }
     var moduleEnabled by remember { mutableStateOf(config.isModuleEnabled("skip_splash")) }
+    var inAppAds by remember { mutableStateOf(config.inAppAdsEnabled) }
     var hits by remember { mutableStateOf(RecentHits.snapshot()) }
     var lastEventAgo by remember { mutableStateOf(-1L) }
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -119,6 +120,7 @@ fun SkipSplashDetailScreen(
         while (true) {
             serviceEnabled = AccessibilityUtils.isServiceEnabled(context)
             moduleEnabled = config.isModuleEnabled("skip_splash")
+            inAppAds = config.inAppAdsEnabled
             hits = RecentHits.snapshot()
             lastEventAgo = ServiceHealth.lastEventAgoMs()
             delay(1_000L)
@@ -203,6 +205,12 @@ fun SkipSplashDetailScreen(
                     subtitle = "关掉后不再判定，服务照常运行",
                     checked = moduleEnabled,
                     onCheckedChange = { moduleEnabled = it; config.setModuleEnabled("skip_splash", it) },
+                )
+                SwitchRow(
+                    title = "App 内广告",
+                    subtitle = "弹窗、悬浮窗、暂停页广告；关闭后只跳过开屏",
+                    checked = inAppAds,
+                    onCheckedChange = { inAppAds = it; config.inAppAdsEnabled = it },
                 )
             }
         }

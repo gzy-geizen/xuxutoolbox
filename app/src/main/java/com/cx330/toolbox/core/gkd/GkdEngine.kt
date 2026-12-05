@@ -1,5 +1,6 @@
 package com.cx330.toolbox.core.gkd
 
+import com.cx330.toolbox.core.rule.RuleAction
 import com.cx330.toolbox.core.snapshot.Bounds
 import com.cx330.toolbox.core.snapshot.NodeSnapshot
 import kotlinx.serialization.json.Json
@@ -15,15 +16,36 @@ data class GkdHit(
     val tapXRatio: Float? = null,
     val tapYRatio: Float? = null,
     val actionCd: Long = 0L,
-    val actionMaximum: Int = 1,
+    val actionMaximum: Int? = null,
     val source: String = "gkd",
 )
 
+/** 把 GKD 命中转换成项目统一的点击动作。 */
+fun GkdHit.toRuleAction(): RuleAction? = when (actionType) {
+    "click" -> RuleAction(type = "click", fallback = "gesture-center")
+    "gesture-center" -> RuleAction(type = "gesture-center", fallback = "none")
+    "tap" -> {
+        val x = tapXRatio
+        val y = tapYRatio
+        if (x == null || y == null) null
+        else RuleAction(type = "tap", fallback = "none", tapXRatio = x, tapYRatio = y, anchor = "screen")
+    }
+    "back" -> RuleAction(type = "back", fallback = "none")
+    else -> null
+}
+
 /**
- * 内置 GKD 兼容规则引擎（只处理开屏广告类）。
+ * 内置 GKD 兼容规则引擎。
  *
- * 数据来自 assets/rules/gkd-splash.json，由 tools/gkd/prune-gkd-subscription.mjs 生成。
- * 每次前台 App 切换时清空动作计数；动作次数/冷却与 GKD 的 actionMaximum/actionCd 语义一致。
+ * 同一份代码同时服务：
+ * - 开屏广告：assets/rules/gkd-splash.json（按 App 启动窗口匹配）
+ * - App 内广告：assets/rules/gkd-inapp.json（前台常驻匹配）
+ *
+ * 时间/次数语义对齐 GKD：
+ * - matchTime == null：不限制；
+ * - resetMatch == "app"：切 App 重置；否则默认按 Activity 切换重置；
+ * - actionMaximum == null：不限制，但本地安全上限为 5 次；
+ * - actionCd 默认 1000ms。
  */
 class GkdEngine private constructor(
     private val apps: Map<String, List<CompiledGroup>>,
@@ -35,11 +57,10 @@ class GkdEngine private constructor(
 
     data class CompiledGroup(
         val name: String,
-        val matchTime: Long,
-        val actionMaximum: Int,
-        val resetMatch: String?,
-        val activityIds: List<String>,
-        val excludeActivityIds: List<String>,
+        val category: String?,
+        val matchTime: Long?,
+        val actionMaximum: Int?,
+        val resetMatch: String,
         val rules: List<CompiledRule>,
         val isGlobal: Boolean,
         val disableIfAppGroupMatch: String?,
@@ -51,9 +72,9 @@ class GkdEngine private constructor(
         val name: String?,
         val action: String,
         val position: GkdPosition?,
-        val matchTime: Long,
-        val actionMaximum: Int,
-        val resetMatch: String?,
+        val matchTime: Long?,
+        val actionMaximum: Int?,
+        val resetMatch: String,
         val actionCd: Long,
         val activityIds: List<String>,
         val excludeActivityIds: List<String>,
@@ -62,9 +83,14 @@ class GkdEngine private constructor(
         val excludes: List<GkdSelector>,
     )
 
-    private var lastPackage: String? = null
-    private val actionCounts = HashMap<String, Int>()
-    private val lastActionAt = HashMap<String, Long>()
+    private data class RuleState(
+        var token: String,
+        var count: Int,
+        var lastActionAt: Long,
+        var since: Long,
+    )
+
+    private val states = HashMap<String, RuleState>()
 
     fun ruleAppCount(): Int = apps.size
 
@@ -86,17 +112,10 @@ class GkdEngine private constructor(
     fun match(
         packageName: String,
         activityName: String?,
-        launchAgeMs: Long,
         root: NodeSnapshot,
         screenBounds: Bounds,
         nowMs: Long,
     ): GkdHit? {
-        if (packageName != lastPackage) {
-            lastPackage = packageName
-            actionCounts.clear()
-            lastActionAt.clear()
-        }
-
         val groups = ArrayList<CompiledGroup>(4)
         apps[packageName]?.let { groups += it }
         for (g in globals) if (globalApplies(g, packageName)) groups += g
@@ -105,21 +124,31 @@ class GkdEngine private constructor(
 
         for (group in groups) {
             for (rule in group.rules) {
-                if (launchAgeMs > rule.matchTime) continue
                 if (!activityAllowed(rule, activityName)) continue
-                val key = actionKey(packageName, rule)
-                val max = rule.actionMaximum
-                if ((actionCounts[key] ?: 0) >= max) continue
-                if (rule.actionCd > 0) {
-                    val last = lastActionAt[key] ?: 0L
-                    if (nowMs - last < rule.actionCd) continue
+
+                val token = if (rule.resetMatch == "app") packageName else packageName + "|" + (activityName ?: "")
+                val stateKey = packageName + "|" + rule.id
+                val state = states.getOrPut(stateKey) { RuleState(token, 0, 0L, nowMs) }
+                if (state.token != token) {
+                    state.token = token
+                    state.count = 0
+                    state.lastActionAt = 0L
+                    state.since = nowMs
+                }
+                rule.matchTime?.let { limit ->
+                    if (nowMs - state.since > limit) continue
+                }
+                val maximum = rule.actionMaximum ?: SAFETY_MAX_ACTIONS
+                if (state.count >= maximum) continue
+                if (rule.actionCd > 0 && state.lastActionAt > 0 && nowMs - state.lastActionAt < rule.actionCd) {
+                    continue
                 }
 
                 val target = matchRule(rule, index) ?: continue
                 val action = mapAction(rule, target, screenBounds) ?: continue
 
-                actionCounts[key] = (actionCounts[key] ?: 0) + 1
-                lastActionAt[key] = nowMs
+                state.count++
+                state.lastActionAt = nowMs
                 return GkdHit(
                     ruleId = rule.id,
                     groupName = group.name,
@@ -129,24 +158,24 @@ class GkdEngine private constructor(
                     tapXRatio = action.xRatio,
                     tapYRatio = action.yRatio,
                     actionCd = rule.actionCd,
-                    actionMaximum = max,
+                    actionMaximum = maximum,
                 )
             }
         }
         return null
     }
 
-    private fun actionKey(packageName: String, rule: CompiledRule): String =
-        if (rule.resetMatch == "activity") "$packageName#$rule.id" else "$packageName@$rule.id"
-
     private fun activityAllowed(rule: CompiledRule, activityName: String?): Boolean {
-        if (activityName != null && rule.excludeActivityIds.any { activityName.startsWith(it) }) {
+        if (activityName != null && rule.excludeActivityIds.any { activityMatches(activityName, it) }) {
             return false
         }
         if (rule.activityIds.isEmpty()) return true
         if (activityName == null) return false
-        return rule.activityIds.any { activityName.startsWith(it) }
+        return rule.activityIds.any { activityMatches(activityName, it) }
     }
+
+    private fun activityMatches(actual: String, expected: String): Boolean =
+        actual == expected || actual.endsWith(expected)
 
     private fun matchRule(rule: CompiledRule, index: GkdSnapshotIndex): NodeSnapshot? {
         var target: NodeSnapshot? = null
@@ -172,8 +201,7 @@ class GkdEngine private constructor(
             "clickNode", "click" -> MappedAction("click", null, null)
             "clickCenter" -> {
                 if (rule.position == null) return MappedAction("gesture-center", null, null)
-                val ratios = GkdPositionEvaluator.ratios(rule.position, node.bounds, screen)
-                    ?: return null
+                val ratios = GkdPositionEvaluator.ratios(rule.position, node.bounds, screen) ?: return null
                 MappedAction("tap", ratios.first, ratios.second)
             }
             "back" -> MappedAction("back", null, null)
@@ -182,8 +210,9 @@ class GkdEngine private constructor(
     }
 
     companion object {
+        private const val DEFAULT_ACTION_CD = 1_000L
+        private const val SAFETY_MAX_ACTIONS = 5
         private val json = Json { ignoreUnknownKeys = true }
-        private const val DEFAULT_MATCH_TIME = 10_000L
 
         fun load(jsonText: String): GkdEngine? {
             return try {
@@ -201,27 +230,30 @@ class GkdEngine private constructor(
 
             fun compileGroup(
                 group: GkdGroup,
+                pkg: String,
                 isGlobal: Boolean,
                 disableIf: String? = null,
                 excludes: List<String> = emptyList(),
             ): CompiledGroup? {
-                val groupMatchTime = group.matchTime ?: DEFAULT_MATCH_TIME
-                val groupMax = group.actionMaximum ?: 1
+                val groupMatchTime = group.matchTime
+                val groupMax = group.actionMaximum
+                val groupReset = group.resetMatch ?: "activity"
+                val groupCd = group.actionCd ?: DEFAULT_ACTION_CD
                 val rules = ArrayList<CompiledRule>()
                 for ((indexInGroup, rule) in group.rules.withIndex()) {
                     try {
-                        val compiled = compileRule(
+                        rules += compileRule(
                             rule = rule,
+                            pkg = pkg,
                             groupName = group.name,
                             indexInGroup = indexInGroup,
                             groupMatchTime = groupMatchTime,
                             groupMax = groupMax,
-                            groupActionCd = group.actionCd ?: 0L,
-                            groupReset = group.resetMatch,
+                            groupActionCd = groupCd,
+                            groupReset = groupReset,
                             groupActivities = group.activityIds ?: emptyList(),
                             groupExcludeActivities = group.excludeActivityIds ?: emptyList(),
                         )
-                        rules += compiled
                         loaded++
                     } catch (e: Exception) {
                         dropped++
@@ -231,11 +263,10 @@ class GkdEngine private constructor(
                 if (rules.isEmpty()) return null
                 return CompiledGroup(
                     name = group.name,
+                    category = group.category,
                     matchTime = groupMatchTime,
                     actionMaximum = groupMax,
-                    resetMatch = group.resetMatch,
-                    activityIds = group.activityIds ?: emptyList(),
-                    excludeActivityIds = group.excludeActivityIds ?: emptyList(),
+                    resetMatch = groupReset,
                     rules = rules,
                     isGlobal = isGlobal,
                     disableIfAppGroupMatch = disableIf,
@@ -253,14 +284,14 @@ class GkdEngine private constructor(
                     resetMatch = g.resetMatch,
                     rules = g.rules,
                 )
-                compileGroup(asGroup, true, g.disableIfAppGroupMatch, g.excludePackages)?.let { globals += it }
+                compileGroup(asGroup, "", true, g.disableIfAppGroupMatch, g.excludePackages)?.let { globals += it }
             }
 
             val apps = HashMap<String, MutableList<CompiledGroup>>()
             for (app in bundle.apps) {
                 val list = ArrayList<CompiledGroup>()
                 for (g in app.groups) {
-                    compileGroup(g, false)?.let { list += it }
+                    compileGroup(g, app.pkg, false)?.let { list += it }
                 }
                 if (list.isNotEmpty()) apps[app.pkg] = list
             }
@@ -269,12 +300,13 @@ class GkdEngine private constructor(
 
         private fun compileRule(
             rule: GkdRule,
+            pkg: String,
             groupName: String,
             indexInGroup: Int,
-            groupMatchTime: Long,
-            groupMax: Int,
+            groupMatchTime: Long?,
+            groupMax: Int?,
             groupActionCd: Long,
-            groupReset: String?,
+            groupReset: String,
             groupActivities: List<String>,
             groupExcludeActivities: List<String>,
         ): CompiledRule {
@@ -297,12 +329,19 @@ class GkdEngine private constructor(
                 actionMaximum = rule.actionMaximum ?: groupMax,
                 resetMatch = rule.resetMatch ?: groupReset,
                 actionCd = rule.actionCd ?: groupActionCd,
-                activityIds = rule.activityIds ?: groupActivities,
-                excludeActivityIds = rule.excludeActivityIds ?: groupExcludeActivities,
+                activityIds = (rule.activityIds ?: groupActivities).map { normalizeActivity(pkg, it) },
+                excludeActivityIds = (rule.excludeActivityIds ?: groupExcludeActivities).map { normalizeActivity(pkg, it) },
                 matches = matches,
                 anyMatches = anyMatches,
                 excludes = excludes,
             )
+        }
+
+        private fun normalizeActivity(pkg: String, id: String): String = when {
+            id.startsWith(".") -> pkg + id
+            id.contains(".") -> id
+            pkg.isEmpty() -> id
+            else -> pkg + "." + id
         }
     }
 }

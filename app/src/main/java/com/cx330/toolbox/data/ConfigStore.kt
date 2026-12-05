@@ -8,6 +8,7 @@ data class ConfigSnapshot(
     val excludedPackages: Set<String>,
     val disabledPackages: Set<String>,
     val maxLaunchAgeMs: Long,
+    val inAppAdsEnabled: Boolean = true,
 )
 
 /**
@@ -26,6 +27,11 @@ class ConfigStore(context: Context) {
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+
+    /** App 内广告（弹窗/悬浮/暂停广告）开关；默认开启。 */
+    var inAppAdsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_IN_APP_ADS, true)
+        set(value) = prefs.edit().putBoolean(KEY_IN_APP_ADS, value).apply()
 
     /** 安全排除名单（默认含支付/输入法/系统设置；可在界面里增删）。 */
     fun excludedPackages(): Set<String> =
@@ -77,11 +83,13 @@ class ConfigStore(context: Context) {
         excludedPackages = excludedPackages(),
         disabledPackages = disabledPackages,
         maxLaunchAgeMs = MAX_LAUNCH_AGE_MS,
+        inAppAdsEnabled = inAppAdsEnabled,
     )
 
     companion object {
         private const val PREFS_NAME = "cx330_config"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_IN_APP_ADS = "in_app_ads_enabled"
         private const val KEY_EXCLUDED = "excluded_packages"
         private const val KEY_DISABLED = "disabled_packages"
         private const val KEY_DISABLED_MODULES = "disabled_modules"

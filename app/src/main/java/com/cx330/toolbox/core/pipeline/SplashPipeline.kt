@@ -13,11 +13,14 @@ import com.cx330.toolbox.core.debug.Diagnostics
 import com.cx330.toolbox.core.debug.Hit
 import com.cx330.toolbox.core.debug.RecentHits
 import com.cx330.toolbox.core.gate.DangerousNodePolicy
+import com.cx330.toolbox.core.gkd.GkdEngine
+import com.cx330.toolbox.core.gkd.toRuleAction
 import com.cx330.toolbox.core.gate.SafetyGate
 import com.cx330.toolbox.core.module.CxEvent
 import com.cx330.toolbox.core.module.ModuleDecision
 import com.cx330.toolbox.core.module.ModuleManager
 import com.cx330.toolbox.core.rule.Candidate
+import com.cx330.toolbox.core.rule.Guard
 import com.cx330.toolbox.core.rule.WindowContext
 import com.cx330.toolbox.core.snapshot.Bounds
 import com.cx330.toolbox.core.snapshot.NodeSnapshot
@@ -44,6 +47,7 @@ import kotlinx.coroutines.withContext
 class SplashPipeline(
     private val service: AccessibilityService,
     private val moduleManagerProvider: () -> ModuleManager?,
+    private val gkdInAppProvider: () -> GkdEngine? = { null },
 ) {
 
     // 注意：这里必须是 Dispatchers.Main（非 immediate）。
@@ -63,6 +67,7 @@ class SplashPipeline(
 
     private val processing = AtomicBoolean(false)
     private val lastSnapshotAt = AtomicLong(0L)
+    private val lastInAppScanAt = AtomicLong(0L)
 
     private var lastPackage: String? = null
     private var lastPackageAt = 0L
@@ -108,26 +113,38 @@ class SplashPipeline(
         if (pkg in config.excludedPackages || pkg in config.disabledPackages) return
 
         val launchAge = if (pkg == lastPackage) now - lastPackageAt else Long.MAX_VALUE
-        if (launchAge > config.maxLaunchAgeMs) return
+        val inAppEngine = gkdInAppProvider()
+        val inAppEligible = config.inAppAdsEnabled &&
+            inAppEngine != null &&
+            inAppEngine.hasRuleFor(pkg) &&
+            now - lastInAppScanAt.get() >= INAPP_SCAN_INTERVAL_MS
+        if (launchAge > config.maxLaunchAgeMs && !inAppEligible) return
 
         val windowId = event.windowId
         val last = lastHandledAt[windowId] ?: 0L
         if (now - last < WINDOW_THROTTLE_MS) return
         lastHandledAt[windowId] = now
 
-        // 再加一道全局节流：同一时间只允许一个快照/匹配在跑，且两次快照间隔 ≥ 500ms。
+        // 再加一道全局节流：同一时间只允许一个快照/匹配在跑。
         if (now - lastSnapshotAt.get() < GLOBAL_SNAPSHOT_INTERVAL_MS) return
         if (!processing.compareAndSet(false, true)) return
         lastSnapshotAt.set(now)
         val eventType = event.eventType
         val activityName = event.className?.toString()
+        val inSplashWindow = launchAge <= config.maxLaunchAgeMs
+        if (!inSplashWindow) lastInAppScanAt.set(now)
         scope.launch {
             try {
-                handle(pkg, windowId, launchAge, eventType, activityName, config)
+                if (inSplashWindow) {
+                    handle(pkg, windowId, launchAge, eventType, activityName, config)
+                } else if (inAppEngine != null) {
+                    handleInApp(pkg, windowId, activityName, config, inAppEngine)
+                }
             } finally {
                 processing.set(false)
             }
         }
+        if (!inSplashWindow) return
 
         // 新 App 进来后，广告可能在窗口切换后几百毫秒才绘制出来。
         // 只靠事件回调容易漏（首次窗口常指向转场窗口），所以在 8 秒窗口内做有限次探测。
@@ -157,6 +174,75 @@ class SplashPipeline(
                 }
             }
         }
+    }
+
+    /** App 内广告：事件驱动 + 500ms 节流地匹配 gkd-inapp 规则。 */
+    private suspend fun handleInApp(
+        pkg: String,
+        windowId: Int,
+        activityName: String?,
+        config: ConfigSnapshot,
+        engine: GkdEngine,
+    ): Boolean {
+        val root = service.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        val snapshot = collector.collect(root)
+        val tree = snapshot.root ?: return false
+        val hit = withContext(Dispatchers.Default) {
+            engine.match(pkg, activityName, tree, tree.bounds, SystemClock.uptimeMillis())
+        } ?: return false
+
+        val unsafe = DangerousNodePolicy.reason(hit.node)
+        if (unsafe != null) {
+            Diagnostics.onGated(pkg, hit.ruleId, "unsafe_node")
+            Log.w(ACTION_TAG, "inapp blocked unsafe rule=" + hit.ruleId + " word=" + unsafe + " node='" + hit.node.text + "'")
+            return false
+        }
+        val action = hit.toRuleAction() ?: return false
+        val guard = Guard(
+            cooldownMs = if (hit.actionCd > 0) hit.actionCd else Guard().cooldownMs,
+            maxActionsPerWindow = 1,
+        )
+        val candidate = Candidate(
+            ruleId = hit.ruleId,
+            priority = 300,
+            node = hit.node,
+            action = action,
+            guard = guard,
+        )
+        val nodeKey = hit.node.viewId + "|" + hit.node.text + "|" + hit.node.bounds
+        val gateDecision = gate.check(
+            windowId = windowId,
+            nodeKey = nodeKey,
+            packageName = pkg,
+            excludedPackages = config.excludedPackages,
+            guard = guard,
+        )
+        if (!gateDecision.allowed) {
+            Diagnostics.onGated(pkg, hit.ruleId, gateDecision.reason)
+            return false
+        }
+        gate.record(windowId, nodeKey)
+        val result = executor.execute(service, candidate, pkg)
+        Log.i(
+            ACTION_TAG,
+            "module=in_app rule=" + hit.ruleId + " pkg=" + pkg + " group=" + hit.groupName +
+                " node='" + hit.node.text + "' viewId=" + hit.node.viewId +
+                " desc=" + hit.node.contentDescription + " action=" + action.type + " result=" + result,
+        )
+        Diagnostics.onAction(packageName = pkg, ruleId = hit.ruleId, nodeText = hit.node.text, result = result)
+        RecentHits.add(
+            Hit(
+                timeMs = System.currentTimeMillis(),
+                packageName = pkg,
+                ruleId = hit.ruleId,
+                nodeText = hit.node.text,
+                bounds = hit.node.bounds.toString(),
+                action = action.type,
+                result = result,
+            ),
+        )
+        return true
     }
 
     private suspend fun handle(
@@ -364,6 +450,7 @@ class SplashPipeline(
         private const val WINDOW_THROTTLE_MS = 20L
         private const val GLOBAL_SNAPSHOT_INTERVAL_MS = 30L
         private const val PROBE_TIMES = 130
+        private const val INAPP_SCAN_INTERVAL_MS = 500L
         private const val PROBE_INTERVAL_MS = 60L
         private val PROCESSABLE_EVENTS = setOf(
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,

@@ -143,11 +143,11 @@ class GkdEngineTest {
         val engine = GkdEngine.load(json)
         assertNotNull(engine)
         val root = tree()
-        val first = engine!!.match("com.test", null, 1_000L, root, root.bounds, 1_000L)
+        val first = engine!!.match("com.test", null, root, root.bounds, 1_000L)
         assertNotNull(first)
         assertEquals("gkd:开屏广告#0", first!!.ruleId)
         // actionMaximum=1：同一 App 内第二次不应再命中
-        val second = engine.match("com.test", null, 1_100L, root, root.bounds, 1_100L)
+        val second = engine.match("com.test", null, root, root.bounds, 1_100L)
         assertNull(second)
     }
 }

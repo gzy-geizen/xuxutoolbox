@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 /**
- * 把 GKD 订阅（json5）精简成须须工具箱内置的开屏规则包。
+ * 把 GKD 订阅（json5）精简成须须工具箱内置规则包。
  *
  * 用法：
- *   node tools/gkd/prune-gkd-subscription.mjs \
- *     --input <AIsouler_gkd.json5> \
- *     --out   app/src/main/assets/rules/gkd-splash.json
+ *   node tools/gkd/prune-gkd-subscription.mjs --profile splash --input <sub.json5> --out <gkd-splash.json>
+ *   node tools/gkd/prune-gkd-subscription.mjs --profile inapp  --input <sub.json5> --out <gkd-inapp.json>
  *
- * 精简规则（2026-12-04 确定）：
- * 1. 只保留分类为「开屏广告」的规则组（全局组 + 各 App 的开屏组）；
- * 2. 归一化 GKD 的简写（rules 可以是字符串/数组）；
- * 3. 丢弃没有选择器的规则、依赖 preKeys 的规则、matchRoot 规则、非 clickNode/clickCenter 的动作；
- * 4. 同一 App 同一组内完全重复的规则去重；
- * 5. 去掉快照/示例 URL 等与运行无关的字段。
+ * profile=splash：只保留「开屏广告」类；要求选择器含 text/desc/id/vid/name，丢弃纯结构规则。
+ * profile=inapp ：保留「局部广告 / 全屏广告 / 分段广告」类；保留结构规则；
+ *                 丢弃引擎暂不支持的选择器（->、getChild/getPrev/getNext/getParent）与动作。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,16 +21,26 @@ const get = (name, fallback) => {
 };
 const input = get('input');
 const out = get('out');
+const profile = get('profile', 'splash');
 if (!input || !out) {
-  console.error('用法: node prune-gkd-subscription.mjs --input <xxx.json5> --out <gkd-splash.json>');
+  console.error('用法: node prune-gkd-subscription.mjs --profile <splash|inapp> --input <xxx.json5> --out <xxx.json>');
   process.exit(1);
 }
 
 const sub = JSON5.parse(fs.readFileSync(input, 'utf8'));
-const isSplash = (name) => (name || '').startsWith('开屏广告');
+const categories = profile === 'inapp'
+  ? ['局部广告', '全屏广告', '分段广告']
+  : ['开屏广告'];
+const keepStructural = profile === 'inapp';
+
+function categoryOf(name) {
+  return categories.find((c) => name === c || name.startsWith(c + '-')) || null;
+}
 
 const report = {
+  profile,
   source: { name: sub.name, version: sub.version },
+  categories,
   groups: 0,
   rules: 0,
   kept: 0,
@@ -70,6 +76,51 @@ function asArray(v) {
   return [String(v)];
 }
 
+const ALLOWED_POSITION_VARS = new Set([
+  'left', 'top', 'right', 'bottom', 'width', 'height', 'screenWidth', 'screenHeight',
+]);
+
+function positionUnsupported(position) {
+  if (!position) return null;
+  for (const key of ['left', 'top', 'right', 'bottom', 'x', 'y']) {
+    const expr = position[key];
+    if (expr == null) continue;
+    if (/\b(getChild|getPrev|getNext|getParent)\s*\(/.test(expr)) return 'position_function';
+    const idents = [...String(expr).matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)].map((m) => m[0]);
+    if (idents.some((i) => !ALLOWED_POSITION_VARS.has(i))) return 'position_unsupported';
+  }
+  return null;
+}
+
+function hasAdjacentNodeParts(sel) {
+  const tokens = sel.replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter(Boolean);
+  let prevNode = false;
+  for (const token of tokens) {
+    if (/^[><+\-]/.test(token)) { prevNode = false; continue; }
+    if (token.startsWith('@')) {
+      if (prevNode) return true;
+      prevNode = true;
+      continue;
+    }
+    if (/^[A-Za-z_*]/.test(token)) {
+      if (prevNode) return true;
+      prevNode = true;
+      continue;
+    }
+    prevNode = false;
+  }
+  return false;
+}
+
+function selectorUnsupported(sel) {
+  if (/->/.test(sel)) return 'prev_relation';
+  if (/\b(getChild|getPrev|getNext|getParent)\s*\(/.test(sel)) return 'node_function';
+  if (/\b(prev|next)\b/.test(sel) || /\.(div|times|rem)\s*\(/.test(sel)) return 'node_expr';
+  if (hasAdjacentNodeParts(sel)) return 'adjacent_nodes';
+  if (/\]\s+(?![\[<>+\-])[@A-Za-z_*]/.test(sel)) return 'adjacent_nodes';
+  return null;
+}
+
 function cleanRule(rule) {
   const pick = {};
   for (const f of ['matches', 'anyMatches', 'excludeMatches', 'excludeAllMatches', 'activityIds', 'excludeActivityIds']) {
@@ -84,55 +135,45 @@ function cleanRule(rule) {
 
 function cleanGroup(group) {
   const g = {};
-  const fields = ['key', 'name', 'desc', 'actionDelay', 'actionCd', 'actionMaximum', 'matchTime', 'resetMatch', 'activityIds', 'excludeActivityIds'];
+  const fields = ['key', 'name', 'desc', 'actionDelay', 'actionCd', 'actionMaximum', 'matchTime', 'resetMatch'];
   for (const f of fields) if (group[f] !== undefined && group[f] !== null) g[f] = group[f];
+  for (const f of ['activityIds', 'excludeActivityIds']) {
+    const arr = asArray(group[f]);
+    if (arr !== undefined) g[f] = arr;
+  }
   return g;
 }
 
-const globalGroups = [];
-for (const g of sub.globalGroups || []) {
-  if (!isSplash(g.name)) continue;
-  report.groups++;
-  const rules = [];
-  const seen = new Set();
-  for (const rawRule of normalizeRules(g)) {
-    report.rules++;
-    const r = cleanRule(rawRule);
-    if (!(r.matches?.length || r.anyMatches?.length)) { drop('no_selector'); continue; }
-    if (r.preKeys) { drop('pre_keys'); continue; }
-    if (r.matchRoot) { drop('match_root'); continue; }
-    if (r.action && !['clickNode', 'clickCenter', 'click'].includes(r.action)) { drop('action_' + r.action); continue; }
-    const key = JSON.stringify([r.matches, r.anyMatches, r.excludeMatches, r.excludeAllMatches, r.activityIds]);
-    if (seen.has(key)) { drop('duplicate'); continue; }
-    seen.add(key);
-    rules.push(r);
-    report.kept++;
+function acceptRule(rawRule) {
+  report.rules++;
+  const r = cleanRule(rawRule);
+  if (!(r.matches?.length || r.anyMatches?.length)) { drop('no_selector'); return null; }
+  if (r.preKeys) { drop('pre_keys'); return null; }
+  if (r.matchRoot) { drop('match_root'); return null; }
+  if (r.action && !['clickNode', 'clickCenter', 'click'].includes(r.action)) { drop('action_' + r.action); return null; }
+  if (!keepStructural && !hasIdentifyingAttr(r)) { drop('structural_only'); return null; }
+  if (keepStructural) {
+    const sels = [].concat(r.matches || [], r.anyMatches || [], r.excludeMatches || [], r.excludeAllMatches || []);
+    for (const s of sels) {
+      const u = selectorUnsupported(s);
+      if (u) { drop(u); return null; }
+    }
+    const pu = positionUnsupported(r.position);
+    if (pu) { drop(pu); return null; }
   }
-  if (!rules.length) continue;
-  const g2 = cleanGroup(g);
-  g2.rules = rules;
-  if (g.disableIfAppGroupMatch) g2.disableIfAppGroupMatch = g.disableIfAppGroupMatch;
-  const excludePackages = (g.apps || []).filter((a) => a.enable === false).map((a) => a.id);
-  if (excludePackages.length) g2.excludePackages = excludePackages;
-  globalGroups.push(g2);
+  return r;
 }
 
-const apps = [];
-for (const app of sub.apps || []) {
-  const groups = [];
-  for (const g of app.groups || []) {
-    if (!isSplash(g.name)) continue;
+const globalGroups = [];
+if (profile !== 'inapp') {
+  for (const g of sub.globalGroups || []) {
+    if (!categoryOf(g.name)) continue;
     report.groups++;
     const rules = [];
     const seen = new Set();
     for (const rawRule of normalizeRules(g)) {
-      report.rules++;
-      const r = cleanRule(rawRule);
-      if (!(r.matches?.length || r.anyMatches?.length)) { drop('no_selector'); continue; }
-      if (r.preKeys) { drop('pre_keys'); continue; }
-      if (r.matchRoot) { drop('match_root'); continue; }
-      if (!hasIdentifyingAttr(r)) { drop('structural_only'); continue; }
-      if (r.action && !['clickNode', 'clickCenter', 'click'].includes(r.action)) { drop('action_' + r.action); continue; }
+      const r = acceptRule(rawRule);
+      if (!r) continue;
       const key = JSON.stringify([r.matches, r.anyMatches, r.excludeMatches, r.excludeAllMatches, r.activityIds]);
       if (seen.has(key)) { drop('duplicate'); continue; }
       seen.add(key);
@@ -142,6 +183,35 @@ for (const app of sub.apps || []) {
     if (!rules.length) continue;
     const g2 = cleanGroup(g);
     g2.rules = rules;
+    if (g.disableIfAppGroupMatch) g2.disableIfAppGroupMatch = g.disableIfAppGroupMatch;
+    const excludePackages = (g.apps || []).filter((a) => a.enable === false).map((a) => a.id);
+    if (excludePackages.length) g2.excludePackages = excludePackages;
+    globalGroups.push(g2);
+  }
+}
+
+const apps = [];
+for (const app of sub.apps || []) {
+  const groups = [];
+  for (const g of app.groups || []) {
+    const category = categoryOf(g.name);
+    if (!category) continue;
+    report.groups++;
+    const rules = [];
+    const seen = new Set();
+    for (const rawRule of normalizeRules(g)) {
+      const r = acceptRule(rawRule);
+      if (!r) continue;
+      const key = JSON.stringify([r.matches, r.anyMatches, r.excludeMatches, r.excludeAllMatches, r.activityIds]);
+      if (seen.has(key)) { drop('duplicate'); continue; }
+      seen.add(key);
+      rules.push(r);
+      report.kept++;
+    }
+    if (!rules.length) continue;
+    const g2 = cleanGroup(g);
+    g2.category = category;
+    g2.rules = rules;
     groups.push(g2);
   }
   if (!groups.length) continue;
@@ -150,8 +220,9 @@ for (const app of sub.apps || []) {
 }
 
 const bundle = {
-  format: 'xuxutoolbox-gkd-splash',
+  format: profile === 'inapp' ? 'xuxutoolbox-gkd-inapp' : 'xuxutoolbox-gkd-splash',
   formatVersion: 1,
+  profile,
   source: { name: sub.name, version: sub.version },
   generatedAt: new Date().toISOString(),
   globalGroups,
@@ -162,6 +233,6 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, text);
 report.bytes = Buffer.byteLength(text);
 
-const reportPath = 'docs/gkd-rule-pruning-report.json';
+const reportPath = 'docs/gkd-rule-pruning-report-' + profile + '.json';
 fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));

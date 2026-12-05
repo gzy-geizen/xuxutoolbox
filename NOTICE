@@ -17,3 +17,8 @@ You may obtain a copy of the License at
   derived from the third-party subscription AIsouler/GKD_subscription
   (https://github.com/AIsouler/GKD_subscription). Copyright belongs to the
   original subscription author; see the README "规则来源与借鉴声明" section.
+
+- App 内广告规则 (app/src/main/assets/rules/gkd-inapp.json) are derived from the
+  third-party subscription Lin-arm/GKD_subscription
+  (https://github.com/Lin-arm/GKD_subscription), v654. Copyright belongs to the
+  original subscription author; see the README "规则来源与借鉴声明" section.
