@@ -52,8 +52,8 @@ android {
         applicationId = "com.cx330.toolbox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.5.0"
+        versionCode = 15
+        versionName = "1.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

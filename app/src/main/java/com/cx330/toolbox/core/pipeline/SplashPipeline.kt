@@ -71,6 +71,8 @@ class SplashPipeline(
 
     private var lastPackage: String? = null
     private var lastPackageAt = 0L
+    /** 最近一次 WINDOW_STATE_CHANGED 的 Activity 名；内容事件不携带时用它兜底。 */
+    private var lastActivityName: String? = null
 
     /**
      * 桌面/启动器不处理（它们不是「App 开屏广告」）。
@@ -130,7 +132,14 @@ class SplashPipeline(
         if (!processing.compareAndSet(false, true)) return
         lastSnapshotAt.set(now)
         val eventType = event.eventType
-        val activityName = event.className?.toString()
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            event.className?.toString()?.let { lastActivityName = it }
+        }
+        val activityName = if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            event.className?.toString()
+        } else {
+            lastActivityName
+        }
         val inSplashWindow = launchAge <= config.maxLaunchAgeMs
         if (!inSplashWindow) lastInAppScanAt.set(now)
         scope.launch {

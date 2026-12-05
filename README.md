@@ -2,7 +2,7 @@
 
 一个本地运行、不联网的 Android 小工具，目前主要功能是**自动跳过 App 开屏广告和 App 内广告**。
 
-当前正式版：**1.5.0**（versionCode 14）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前正式版：**1.5.1**（versionCode 15）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 - 不申请网络权限，不上传任何数据
 - 内置 155 个 App 的开屏规则 + 697 个 App 的内广规则（源自 GKD 社区订阅精简，详见「规则来源与借鉴声明」），也支持自己抓取广告页、点一下「跳过」生成规则
