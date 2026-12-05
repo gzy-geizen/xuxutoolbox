@@ -107,7 +107,6 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             val stats = listOf(
                 "窗口事件" to summary.totalWindowEvents,
                 "候选" to summary.candidateCount,
-                "试运行" to summary.dryRunCount,
                 "点击" to summary.clickCount,
                 "拦截" to summary.gatedCount,
                 "无候选" to summary.noCandidateCount,

@@ -114,7 +114,6 @@ fun buildToolCards(
 fun toolStatusText(
     tool: ToolDescriptor,
     serviceEnabled: Boolean,
-    dryRun: Boolean,
     isModuleEnabled: (String) -> Boolean,
 ): String {
     val moduleId = tool.moduleId ?: return tool.subtitle
@@ -122,7 +121,6 @@ fun toolStatusText(
     if (moduleId == BuiltinTools.SKIP_SPLASH_ID) {
         return when {
             !serviceEnabled -> "还没开启无障碍，点这里去设置"
-            dryRun -> "试运行中 · 只看不点"
             else -> "守护中 · 自动跳过"
         }
     }
@@ -139,7 +137,7 @@ object BuiltinTools {
     val skipSplash = ToolDescriptor(
         id = SKIP_SPLASH_ID,
         title = "跳过开屏广告",
-        subtitle = "自动识别并点掉开屏页的「跳过」，默认只看不点",
+        subtitle = "自动识别并点掉开屏页的「跳过」",
         order = 0,
         category = DEFAULT_TOOL_CATEGORY,
         moduleId = SKIP_SPLASH_ID,

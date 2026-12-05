@@ -58,7 +58,6 @@ import androidx.core.graphics.drawable.toBitmap
 import com.cx330.toolbox.R
 import com.cx330.toolbox.data.AppEntry
 import com.cx330.toolbox.data.AppListRepository
-import com.cx330.toolbox.data.AppStrictMode
 import com.cx330.toolbox.data.ConfigStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -205,10 +204,6 @@ private fun AppRow(app: AppEntry, config: ConfigStore, onChanged: () -> Unit) {
     var enabled by remember(app.packageName, safetyExcluded, config.disabledPackages) {
         mutableStateOf(!safetyExcluded && config.isAppEnabled(app.packageName))
     }
-    var showModeDialog by remember(app.packageName) { mutableStateOf(false) }
-    var appMode by remember(app.packageName, config.strictPackages(), config.loosePackages()) {
-        mutableStateOf(config.appStrictMode(app.packageName))
-    }
 
     val interaction = remember { MutableInteractionSource() }
     val toggle = {
@@ -253,18 +248,6 @@ private fun AppRow(app: AppEntry, config: ConfigStore, onChanged: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = when (appMode) {
-                    AppStrictMode.FOLLOW -> "策略：跟随默认"
-                    AppStrictMode.STRICT -> "策略：严格"
-                    AppStrictMode.LOOSE -> "策略：宽松（允许通用兜底）"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (safetyExcluded) JournalColors.inkSoft else JournalColors.caramel,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .clickable(enabled = !safetyExcluded) { showModeDialog = true },
-            )
             if (safetyExcluded) {
                 Text(
                     text = "默认排除 · 不会自动跳过",
@@ -284,53 +267,6 @@ private fun AppRow(app: AppEntry, config: ConfigStore, onChanged: () -> Unit) {
                 uncheckedTrackColor = JournalColors.border,
             ),
         )
-    }
-
-    if (showModeDialog) {
-        AlertDialog(
-            onDismissRequest = { showModeDialog = false },
-            containerColor = JournalColors.card,
-            titleContentColor = JournalColors.ink,
-            textContentColor = JournalColors.inkSoft,
-            title = { Text("${app.label} 的跳过策略") },
-            text = {
-                Column {
-                    Text(
-                        "严格 = 只用这个 App 的专属规则（内置专属规则和你自建的都算），不会用通用「跳过」兜底；宽松 = 额外允许通用兜底。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = JournalColors.inkSoft,
-                    )
-                    ModeChoice("跟随默认（当前全局：${if (config.strictMode) "严格" else "宽松"}）") {
-                        config.setAppStrictMode(app.packageName, AppStrictMode.FOLLOW)
-                        appMode = AppStrictMode.FOLLOW
-                        showModeDialog = false
-                        onChanged()
-                    }
-                    ModeChoice("强制严格（只用 App 专属规则）") {
-                        config.setAppStrictMode(app.packageName, AppStrictMode.STRICT)
-                        appMode = AppStrictMode.STRICT
-                        showModeDialog = false
-                        onChanged()
-                    }
-                    ModeChoice("强制宽松（允许通用「跳过」兜底）") {
-                        config.setAppStrictMode(app.packageName, AppStrictMode.LOOSE)
-                        appMode = AppStrictMode.LOOSE
-                        showModeDialog = false
-                        onChanged()
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showModeDialog = false }) { Text("取消") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ModeChoice(text: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(text, color = JournalColors.ink, modifier = Modifier.fillMaxWidth())
     }
 }
 

@@ -25,7 +25,7 @@ data class Rule(
     val guard: Guard = Guard(),
     val action: RuleAction = RuleAction(),
     val evidence: String? = null,
-    /** 规则层级：app=显式规则；generic=通用兜底（严格模式下不参与）。 */
+    /** 规则层级：app=App 专属规则；generic=通用兜底规则（用于优先级/统计）。 */
     val layer: String = "app",
 )
 

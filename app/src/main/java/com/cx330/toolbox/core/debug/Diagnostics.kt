@@ -21,7 +21,6 @@ object Diagnostics {
     data class Summary(
         val totalWindowEvents: Long,
         val candidateCount: Long,
-        val dryRunCount: Long,
         val clickCount: Long,
         val gatedCount: Long,
         val noCandidateCount: Long,
@@ -32,7 +31,6 @@ object Diagnostics {
     private val entries = ArrayDeque<Entry>()
     private var totalWindowEvents = 0L
     private var candidateCount = 0L
-    private var dryRunCount = 0L
     private var clickCount = 0L
     private var gatedCount = 0L
     private var noCandidateCount = 0L
@@ -63,14 +61,12 @@ object Diagnostics {
         ruleId: String,
         nodeText: String?,
         result: String,
-        dryRun: Boolean,
     ) {
         candidateCount++
         perRule.merge(ruleId, 1, Int::plus)
         perPackage.merge(packageName, 1, Int::plus)
-        if (dryRun) dryRunCount++
         if (result == "clicked" || result == "gesture") clickCount++
-        add("action", "pkg=$packageName rule=$ruleId node=$nodeText result=$result dryRun=$dryRun")
+        add("action", "pkg=$packageName rule=$ruleId node=$nodeText result=$result")
     }
 
     @Synchronized
@@ -80,7 +76,6 @@ object Diagnostics {
     fun summary(): Summary = Summary(
         totalWindowEvents = totalWindowEvents,
         candidateCount = candidateCount,
-        dryRunCount = dryRunCount,
         clickCount = clickCount,
         gatedCount = gatedCount,
         noCandidateCount = noCandidateCount,
@@ -93,7 +88,6 @@ object Diagnostics {
         entries.clear()
         totalWindowEvents = 0L
         candidateCount = 0L
-        dryRunCount = 0L
         clickCount = 0L
         gatedCount = 0L
         noCandidateCount = 0L
@@ -110,7 +104,7 @@ object Diagnostics {
         builder.appendLine("导出时间：${format.format(Date())}")
         builder.appendLine("统计起点：${format.format(Date(startedAt))}")
         builder.appendLine(
-            "窗口事件=${totalWindowEvents} 候选=${candidateCount} 试运行=${dryRunCount} " +
+            "窗口事件=${totalWindowEvents} 候选=${candidateCount} " +
                 "点击=${clickCount} 被拦截=${gatedCount} 无候选=${noCandidateCount}",
         )
         builder.appendLine("--- 按规则 ---")

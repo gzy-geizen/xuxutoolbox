@@ -17,8 +17,6 @@ data class WindowContext(
     val imeVisible: Boolean = false,
     val launchAgeMs: Long = 0L,
     val densityDpi: Int = 480,
-    /** 严格模式：只用显式规则，不做通用文字兜底。 */
-    val strictMode: Boolean = false,
 ) {
     val density: Float get() = densityDpi / 160f
 }

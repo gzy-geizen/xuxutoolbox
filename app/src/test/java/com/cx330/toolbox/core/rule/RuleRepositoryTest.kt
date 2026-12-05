@@ -96,6 +96,6 @@ class RuleRepositoryTest {
             importedRaw = null,
         )
         assertFalse(loaded.importedSigned)
-        assertEquals(10, loaded.ruleSet.rules.size)
+        assertEquals(8, loaded.ruleSet.rules.size)
     }
 }

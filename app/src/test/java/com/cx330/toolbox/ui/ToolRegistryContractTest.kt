@@ -42,7 +42,6 @@ class ToolRegistryContractTest {
         val added = after.single { it.id == fakeTool.id }
         assertEquals(fakeTool.title, added.title)
         assertEquals(fakeTool.category, added.category)
-        // 主页按返回的卡片列表渲染：列表多一张，主页就多一张，不需要改 MainMenuScreen。
         assertEquals(after.size - 1, after.indexOf(added))
     }
 
@@ -51,8 +50,6 @@ class ToolRegistryContractTest {
         val registry = extendRegistry()
         val resolved = registry.find("fake_contract_tool")
         assertNotNull(resolved)
-        // MainActivity 的路由是 Screen.Tool(id) + registry.find(id)；
-        // 这里能按 id 查到，就代表路由可用，不需要再加 when 分支。
         assertEquals(fakeTool, resolved)
         assertNull(registry.find("没有注册的工具"))
     }
@@ -80,25 +77,23 @@ class ToolRegistryContractTest {
         assertTrue(cards.single().enabled)
         assertEquals(
             fakeTool.subtitle,
-            toolStatusText(fakeTool, serviceEnabled = false, dryRun = true) { false },
+            toolStatusText(fakeTool, serviceEnabled = false) { false },
         )
     }
 
     @Test
-    fun `跳过开屏广告卡片状态随模块试运行与无障碍状态变化`() {
+    fun `跳过开屏广告卡片状态随模块与无障碍状态变化`() {
         val tool = BuiltinTools.skipSplash
-        assertEquals("暂时停用", toolStatusText(tool, serviceEnabled = true, dryRun = false) { false })
+        assertEquals("暂时停用", toolStatusText(tool, serviceEnabled = true) { false })
         assertEquals(
             "还没开启无障碍，点这里去设置",
-            toolStatusText(tool, serviceEnabled = false, dryRun = true) { true },
+            toolStatusText(tool, serviceEnabled = false) { true },
         )
-        assertEquals("试运行中 · 只看不点", toolStatusText(tool, serviceEnabled = true, dryRun = true) { true })
-        assertEquals("守护中 · 自动跳过", toolStatusText(tool, serviceEnabled = true, dryRun = false) { true })
+        assertEquals("守护中 · 自动跳过", toolStatusText(tool, serviceEnabled = true) { true })
     }
 
     @Test
     fun `主界面与主流程源码不再写死具体工具`() {
-        // 防止以后有人为了加工具，又把「跳过开屏广告」写回主页或导航。
         val mainMenu = File("src/main/java/com/cx330/toolbox/ui/MainMenuScreen.kt")
         val mainActivity = File("src/main/java/com/cx330/toolbox/MainActivity.kt")
         assertTrue("找不到 MainMenuScreen.kt，测试工作目录可能不对", mainMenu.exists())

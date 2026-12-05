@@ -12,6 +12,7 @@ import com.cx330.toolbox.core.click.ClickExecutor
 import com.cx330.toolbox.core.debug.Diagnostics
 import com.cx330.toolbox.core.debug.Hit
 import com.cx330.toolbox.core.debug.RecentHits
+import com.cx330.toolbox.core.gate.DangerousNodePolicy
 import com.cx330.toolbox.core.gate.SafetyGate
 import com.cx330.toolbox.core.module.CxEvent
 import com.cx330.toolbox.core.module.ModuleDecision
@@ -173,7 +174,7 @@ class SplashPipeline(
         // 转场/探测期间可能拿到别的 App 的窗口，若不校验会把 A 的按钮记到 B 头上。
         val rootPackage = root.packageName?.toString()
         if (rootPackage != pkg) return false
-        val context = buildContext(pkg, launchAge, root, activityName, config.isStrictFor(pkg))
+        val context = buildContext(pkg, launchAge, root, activityName)
         val event = CxEvent(eventType, windowId, pkg, launchAge)
 
         // 快路径：按关键字定向搜节点。冷启动时目标 App 主线程很忙，
@@ -205,7 +206,18 @@ class SplashPipeline(
         }
         if (decisions.isEmpty()) return false
 
-        val decision = decisions.first()
+        val decision = decisions.firstOrNull { !DangerousNodePolicy.isDangerous(it.node) }
+        if (decision == null) {
+            val first = decisions.first()
+            Diagnostics.onGated(pkg, first.ruleId, "unsafe_node")
+            Log.w(
+                ACTION_TAG,
+                "blocked unsafe node rule=" + first.ruleId + " pkg=" + pkg +
+                    " text='" + first.node.text + "' desc='" + first.node.contentDescription +
+                    "' viewId=" + first.node.viewId,
+            )
+            return false
+        }
         val candidate = Candidate(
             ruleId = decision.ruleId,
             priority = decision.priority,
@@ -228,13 +240,12 @@ class SplashPipeline(
         Log.d(
             DEBUG_TAG,
             "candidate module=${decision.moduleId} rule=${decision.ruleId} pkg=$pkg " +
-                "node='${decision.node.text}' gated=${gateDecision.reason} dryRun=${config.dryRun} " +
+                "node='${decision.node.text}' gated=${gateDecision.reason} " +
                 "decisions=${decisions.size}",
         )
 
         val result = when {
             !gateDecision.allowed -> "gated:${gateDecision.reason}"
-            config.dryRun -> "dry_run"
             else -> {
                 gate.record(windowId, nodeKey)
                 executor.execute(service, candidate, pkg)
@@ -246,9 +257,9 @@ class SplashPipeline(
             "module=${decision.moduleId} rule=${decision.ruleId} pkg=$pkg node='${decision.node.text}' " +
                 "viewId=${decision.node.viewId} cls=${decision.node.className} " +
                 "desc=${decision.node.contentDescription} bounds=${decision.node.bounds} " +
-                "action=${decision.action.type} result=$result dryRun=${config.dryRun}",
+                "action=${decision.action.type} result=$result",
         )
-        // 被安全闸拦截的动作只计入「拦截」统计（onGated），不重复计入命中/试运行统计，
+        // 被安全闸拦截的动作只计入「拦截」统计（onGated），不重复计入命中统计，
         // 也不写入「最近命中」——否则首页会把「被拦下」显示成「它刚才想点什么」。
         if (gateDecision.allowed) {
             Diagnostics.onAction(
@@ -256,7 +267,6 @@ class SplashPipeline(
                 ruleId = decision.ruleId,
                 nodeText = decision.node.text,
                 result = result,
-                dryRun = config.dryRun,
             )
         }
         recentHitFor(gateDecision.allowed) {
@@ -268,7 +278,6 @@ class SplashPipeline(
                 bounds = decision.node.bounds.toString(),
                 action = decision.action.type,
                 result = result,
-                dryRun = config.dryRun,
             )
         }?.let(RecentHits::add)
         return true
@@ -326,7 +335,6 @@ class SplashPipeline(
         launchAge: Long,
         root: AccessibilityNodeInfo,
         activityName: String?,
-        strictMode: Boolean,
     ): WindowContext {
         val metrics = service.resources.displayMetrics
         val rect = Rect().also { root.getBoundsInScreen(it) }
@@ -342,7 +350,6 @@ class SplashPipeline(
             imeVisible = imeVisible,
             launchAgeMs = launchAge,
             densityDpi = metrics.densityDpi,
-            strictMode = strictMode,
         )
     }
 
@@ -370,7 +377,7 @@ class SplashPipeline(
 /**
  * 「最近命中」写入策略（纯逻辑，不碰 Android，可在 JVM 单测里锁住）。
  *
- * 只有真正放行的动作（含试运行 dry-run）才写入 [RecentHits]；
+ * 只有真正放行的动作才写入 [RecentHits]；
  * 被安全闸拦截的命中只进 `Diagnostics.onGated`，不写入这里。
  */
 internal fun recentHitFor(gateAllowed: Boolean, build: () -> Hit): Hit? =

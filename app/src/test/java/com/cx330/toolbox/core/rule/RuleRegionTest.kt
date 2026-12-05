@@ -95,12 +95,5 @@ class RuleRegionTest {
         assertTrue(errors.any { it.contains("region") })
     }
 
-    @Test
-    fun `sdk 内置规则要求右上角关闭`() {
-        val merged = RuleLoader.merge(
-            listOf(readRuleAsset("builtin.json"), readRuleAsset("sdk.json")),
-        )
-        val rule = merged.ruleSet.rules.first { it.id == "sdk.generic.close.id" }
-        assertEquals("top_right", rule.match.any.single().region)
-    }
+
 }

@@ -83,7 +83,6 @@ fun MainMenuScreen(
     }
     val config = remember { ConfigStore(context) }
     var serviceEnabled by remember { mutableStateOf(AccessibilityUtils.isServiceEnabled(context)) }
-    var dryRun by remember { mutableStateOf(config.dryRun) }
     var moduleEnabled by remember { mutableStateOf(config.isModuleEnabled(BuiltinTools.SKIP_SPLASH_ID)) }
     var hits by remember { mutableStateOf(RecentHits.snapshot()) }
     var hitLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -93,7 +92,6 @@ fun MainMenuScreen(
     LaunchedEffect(Unit) {
         while (true) {
             serviceEnabled = AccessibilityUtils.isServiceEnabled(context)
-            dryRun = config.dryRun
             moduleEnabled = config.isModuleEnabled(BuiltinTools.SKIP_SPLASH_ID)
             hits = RecentHits.snapshot()
             delay(1_000L)
@@ -114,7 +112,7 @@ fun MainMenuScreen(
         }
     }
 
-    // 卡片状态用轮询出来的状态值，保证模块开关/试运行变化能即时刷新。
+    // 卡片状态用轮询出来的状态值，保证模块开关变化能即时刷新。
     val isModuleOn: (String) -> Boolean = { moduleId ->
         if (moduleId == BuiltinTools.SKIP_SPLASH_ID) moduleEnabled else config.isModuleEnabled(moduleId)
     }
@@ -156,7 +154,6 @@ fun MainMenuScreen(
                     statusText = toolStatusText(
                         tool = tool,
                         serviceEnabled = serviceEnabled,
-                        dryRun = dryRun,
                         isModuleEnabled = isModuleOn,
                     ),
                     showTape = index == 0,
@@ -251,7 +248,7 @@ fun MainMenuScreen(
                             Text(
                                 text = hitResultLabel(hit),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (hit.dryRun) JournalColors.inkSoft else JournalColors.caramel,
+                                color = JournalColors.caramel,
                             )
                         }
                     }
@@ -407,7 +404,6 @@ private fun DashedCard(content: @Composable () -> Unit) {
 }
 
 private fun hitResultLabel(hit: Hit): String = when {
-    hit.dryRun -> "试运行"
     hit.result.startsWith("gesture") || hit.result.startsWith("click") -> "已跳过"
     else -> hit.result
 }

@@ -38,7 +38,7 @@ object RuleRepository {
         val merged = RuleLoader.merge(contents)
         errors += merged.errors
 
-        // 本地用户规则最后合并：同 id 覆盖内置/导入规则；非 App 层规则仍参与严格模式判断。
+        // 本地用户规则最后合并：同 id 覆盖内置/导入规则。
         val byId = LinkedHashMap<String, Rule>()
         merged.ruleSet.rules.forEach { byId[it.id] = it }
         var userRuleCount = 0

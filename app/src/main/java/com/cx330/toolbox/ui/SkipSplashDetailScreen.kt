@@ -82,10 +82,7 @@ fun SkipSplashDetailScreen(
     val context = LocalContext.current
     val config = remember { ConfigStore(context) }
     var serviceEnabled by remember { mutableStateOf(AccessibilityUtils.isServiceEnabled(context)) }
-    var dryRun by remember { mutableStateOf(config.dryRun) }
-    var strictMode by remember { mutableStateOf(config.strictMode) }
     var moduleEnabled by remember { mutableStateOf(config.isModuleEnabled("skip_splash")) }
-    var shakeEnabled by remember { mutableStateOf(config.isModuleEnabled("shake_fallback")) }
     var hits by remember { mutableStateOf(RecentHits.snapshot()) }
     var lastEventAgo by remember { mutableStateOf(-1L) }
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -121,10 +118,7 @@ fun SkipSplashDetailScreen(
     LaunchedEffect(Unit) {
         while (true) {
             serviceEnabled = AccessibilityUtils.isServiceEnabled(context)
-            dryRun = config.dryRun
-            strictMode = config.strictMode
             moduleEnabled = config.isModuleEnabled("skip_splash")
-            shakeEnabled = config.isModuleEnabled("shake_fallback")
             hits = RecentHits.snapshot()
             lastEventAgo = ServiceHealth.lastEventAgoMs()
             delay(1_000L)
@@ -195,7 +189,7 @@ fun SkipSplashDetailScreen(
             }
         }
 
-        // 判定与点击
+        // 模块开关
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = JournalColors.card),
@@ -203,35 +197,12 @@ fun SkipSplashDetailScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                SectionLabel("判定与点击")
-                SwitchRow(
-                    title = "试运行",
-                    subtitle = "只记录候选，不真正点击",
-                    checked = dryRun,
-                    onCheckedChange = { dryRun = it; config.dryRun = it },
-                )
-                if (!dryRun) {
-                    WarnNote("试运行已关闭：命中后会直接点击，请先确认候选无误。")
-                }
-                SwitchRow(
-                    title = "严格模式（默认）",
-                    subtitle = "开启后只用 App 专属规则（含你自建的），不再用通用「跳过」兜底；单个 App 可在应用列表覆盖",
-                    checked = strictMode,
-                    onCheckedChange = { strictMode = it; config.strictMode = it },
-                )
-                HorizontalDivider(color = JournalColors.border.copy(alpha = 0.7f))
                 SectionLabel("功能模块")
                 SwitchRow(
                     title = "跳过开屏广告",
                     subtitle = "关掉后不再判定，服务照常运行",
                     checked = moduleEnabled,
                     onCheckedChange = { moduleEnabled = it; config.setModuleEnabled("skip_splash", it) },
-                )
-                SwitchRow(
-                    title = "摇一摇兜底",
-                    subtitle = "规则没命中时点右上角，默认关",
-                    checked = shakeEnabled,
-                    onCheckedChange = { shakeEnabled = it; config.setModuleEnabled("shake_fallback", it) },
                 )
             }
         }
@@ -470,8 +441,7 @@ private fun HitRow(hit: Hit, timeFormat: SimpleDateFormat) {
             color = JournalColors.inkSoft,
         )
         Text(
-            text = "${hit.ruleId}  '${hit.nodeText ?: "-"}' → ${hit.result}" +
-                if (hit.dryRun) "（试运行）" else "",
+            text = "${hit.ruleId}  '${hit.nodeText ?: "-"}' → ${hit.result}",
             style = MaterialTheme.typography.bodySmall,
             color = JournalColors.ink,
         )

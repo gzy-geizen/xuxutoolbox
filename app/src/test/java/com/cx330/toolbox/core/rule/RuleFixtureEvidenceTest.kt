@@ -40,13 +40,8 @@ class RuleFixtureEvidenceTest {
             Case("generic.splash.skip.json", "generic.splash.skip", "com.demo.app"),
             // 无数字、纯「跳过」（圆形进度条广告常见）
             Case("generic.splash.skip.bare.json", "generic.splash.skip", "com.demo.app"),
-            Case("generic.splash.close.json", "generic.splash.close", "com.demo.app"),
             Case("generic.splash.desc.json", "generic.splash.desc", "com.demo.app"),
-            Case("generic.splash.id.json", "generic.splash.id", "com.demo.app"),
             Case("sdk.csj.splash.skip.json", "sdk.csj.splash.skip", "com.demo.app"),
-            Case("sdk.generic.skip.id.json", "sdk.generic.skip.id", "com.demo.app"),
-            Case("sdk.generic.close.id.json", "sdk.generic.close.id", "com.demo.app"),
-            Case("sdk.generic.close.text.json", "sdk.generic.close.text", "com.demo.app"),
             // 真实广告捕获（2026-11-01 用户手动测试所得）
             Case("app.tieba.splash.json", "app.tieba.splash", "com.baidu.tieba"),
             Case("app.mtt.splash.json", "app.mtt.splash", "com.tencent.mtt"),

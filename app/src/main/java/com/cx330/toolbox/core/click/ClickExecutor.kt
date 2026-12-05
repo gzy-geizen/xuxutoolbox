@@ -51,7 +51,7 @@ class ClickExecutor {
             }
         }
 
-        // 纯坐标决策（如摇一摇兜底）：不需要节点，直接点中心坐标
+        // 纯坐标决策：不需要节点，直接点中心坐标
         if (candidate.action.type == "gesture-center") {
             return tapByGesture(service, candidate)
         }

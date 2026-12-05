@@ -726,7 +726,7 @@ private fun StudioList(
 
         Text("我的规则（${rules.size} 条）", style = MaterialTheme.typography.titleSmall, color = JournalColors.inkSoft)
         Text(
-            "你建的规则属于这个 App 的专属规则，严格模式下也会参与；想只测一条，请先关掉其它用户规则。",
+            "你建的规则会参与这个 App 的匹配；想只测一条，请先关掉其它用户规则。",
             style = MaterialTheme.typography.bodySmall,
             color = JournalColors.inkSoft,
         )
@@ -941,7 +941,12 @@ private fun RuleEditor(
             color = JournalColors.ink,
         )
 
-        Text("匹配方式", style = MaterialTheme.typography.titleSmall, color = JournalColors.inkSoft)
+        Text("匹配方式（先用默认的就行）", style = MaterialTheme.typography.titleSmall, color = JournalColors.inkSoft)
+        Text(
+            "它决定「怎样才算看到同一个按钮」。不确定就用推荐项。",
+            style = MaterialTheme.typography.bodySmall,
+            color = JournalColors.inkSoft,
+        )
         UserMatchKind.entries.forEach { kind ->
             OutlinedButton(
                 onClick = { onChange(d.copy(matchKind = kind)) },
@@ -957,12 +962,23 @@ private fun RuleEditor(
                     color = JournalColors.ink,
                 )
             }
+            Text(
+                matchKindHint(kind),
+                style = MaterialTheme.typography.bodySmall,
+                color = JournalColors.inkSoft,
+                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+            )
         }
         androidx.compose.material3.OutlinedTextField(
             value = d.matchValue,
             onValueChange = { onChange(d.copy(matchValue = it)) },
             label = { Text("匹配值") },
             modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "就是上面那种匹配方式要对照的内容，例如「跳过」「关闭」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = JournalColors.inkSoft,
         )
         androidx.compose.material3.OutlinedTextField(
             value = d.id,
@@ -971,7 +987,12 @@ private fun RuleEditor(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Text("动作", style = MaterialTheme.typography.titleSmall, color = JournalColors.inkSoft)
+        Text("动作（默认点这个按钮）", style = MaterialTheme.typography.titleSmall, color = JournalColors.inkSoft)
+        Text(
+            "它决定「匹配到之后怎么点」。有文字/ID 的按钮用「点击节点」；纯图片广告用「按比例点击」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = JournalColors.inkSoft,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = { onChange(d.copy(actionType = "click")) },
@@ -979,7 +1000,7 @@ private fun RuleEditor(
                 border = BorderStroke(1.dp, if (d.actionType == "click") JournalColors.caramel else JournalColors.border),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f),
-            ) { Text("点击节点", color = JournalColors.ink) }
+            ) { Text("点击节点（推荐）", color = JournalColors.ink) }
             OutlinedButton(
                 onClick = { onChange(d.copy(actionType = "tap")) },
                 border = BorderStroke(1.dp, if (d.actionType == "tap") JournalColors.caramel else JournalColors.border),
@@ -994,7 +1015,7 @@ private fun RuleEditor(
                     border = BorderStroke(1.dp, if (d.anchor == "node") JournalColors.caramel else JournalColors.border),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
-                ) { Text("相对节点", color = JournalColors.ink) }
+                ) { Text("相对节点（推荐）", color = JournalColors.ink) }
                 OutlinedButton(
                     onClick = { onChange(d.copy(anchor = "screen")) },
                     border = BorderStroke(1.dp, if (d.anchor == "screen") JournalColors.caramel else JournalColors.border),
@@ -1015,7 +1036,7 @@ private fun RuleEditor(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "整屏图片广告：用「相对节点 + 右上角比例」，换分辨率也能点准。",
+                "比例怎么填：0 = 最左/最上，1 = 最右/最下。整屏图片广告用「相对节点 + 右上角比例」，换分辨率也能点准。",
                 style = MaterialTheme.typography.bodySmall,
                 color = JournalColors.inkSoft,
             )
@@ -1043,9 +1064,16 @@ private fun RuleEditor(
             modifier = Modifier.fillMaxWidth(),
         ) { Text("保存规则") }
         Text(
-            "保存后立即生效：规则会在服务下次判定时参与匹配；可先开试运行观察。",
+            "保存后立即生效。如果没生效：先在「我的规则」里删掉旧的同名规则，再重新抓一次；也可能是这个 App 的开屏已被内置规则接管。",
             style = MaterialTheme.typography.bodySmall,
             color = JournalColors.inkSoft,
         )
     }
+}
+private fun matchKindHint(kind: UserMatchKind): String = when (kind) {
+    UserMatchKind.TEXT -> "页面文字必须一模一样，错一个字都不算。"
+    UserMatchKind.TEXT_CONTAINS -> "页面文字里包含这几个字就算（最常用，推荐）。"
+    UserMatchKind.DESC_CONTAINS -> "按钮没有文字、只有无障碍描述时用；描述里包含这段就算。"
+    UserMatchKind.VIEW_ID -> "按控件内部编号找，最稳；但 App 改版可能变，普通用户不用管它。"
+    UserMatchKind.REGION -> "不找文字，只按右上角位置点；适合整张图片广告。"
 }

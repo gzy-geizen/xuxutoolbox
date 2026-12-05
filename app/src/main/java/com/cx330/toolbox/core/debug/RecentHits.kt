@@ -9,7 +9,6 @@ data class Hit(
     val bounds: String,
     val action: String,
     val result: String,
-    val dryRun: Boolean,
 )
 
 /** 内存里的最近候选环形缓冲（最多 30 条，重启即清）。 */

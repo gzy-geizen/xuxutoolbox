@@ -278,14 +278,17 @@ class RuleEngineTest {
     }
 
     @Test
-    fun `内置规则能按 viewId 识别穿山甲跳过按钮`() {
-        val (engine, errors) = RuleEngine.fromJson(BuiltinRules.raw)
-        assertTrue(errors.isEmpty())
+    fun `SDK 规则能按 viewId 识别穿山甲跳过按钮`() {
+        val merged = RuleLoader.merge(
+            listOf(readRuleAsset("builtin.json"), readRuleAsset("sdk.json")),
+        )
+        assertTrue(merged.errors.isEmpty())
         val target = node(
             text = null,
             viewId = "com.bytedance.sdk.openadsdk:id/tt_splash_skip_btn",
+            clickable = true,
         )
-        val candidates = engine.match(target, context())
-        assertTrue(candidates.any { it.ruleId == "generic.splash.id" })
+        val candidates = RuleEngine(merged.ruleSet).match(target, context())
+        assertTrue(candidates.any { it.ruleId == "sdk.csj.splash.skip" })
     }
 }

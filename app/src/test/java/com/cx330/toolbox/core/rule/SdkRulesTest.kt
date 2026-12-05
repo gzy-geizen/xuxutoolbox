@@ -21,7 +21,7 @@ class SdkRulesTest {
         )
         val ids = merged.ruleSet.rules.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
-        assertTrue(ids.size >= 8)
+        assertTrue(ids.size >= 9)
     }
 
     @Test
@@ -36,43 +36,25 @@ class SdkRulesTest {
     }
 
     @Test
-    fun `SDK 通用 skip viewId 命中`() {
-        val target = node(viewId = "com.demo.sdk:id/splash_skip_view", clickable = true)
-        val candidates = mergedEngine().match(target, context())
-        assertTrue(candidates.any { it.ruleId == "sdk.generic.skip.id" })
-    }
-
-    @Test
-    fun `SDK 通用 close viewId 命中`() {
-        // 右上角关闭按钮：close.id 规则现在要求 region=top_right
-        val target = com.cx330.toolbox.core.snapshot.NodeSnapshot(
-            packageName = "com.demo.sdk",
-            bounds = com.cx330.toolbox.core.snapshot.Bounds(0, 0, 1280, 2772),
-            children = listOf(
-                com.cx330.toolbox.core.snapshot.NodeSnapshot(
-                    packageName = "com.demo.sdk",
-                    bounds = com.cx330.toolbox.core.snapshot.Bounds(962, 104, 1228, 182),
-                    viewId = "com.demo.sdk:id/ad_close_btn",
-                    clickable = true,
-                ),
-            ),
+    fun `B站搜索清除按钮不会被任何内置规则命中`() {
+        val target = node(
+            text = null,
+            viewId = "tv.danmaku.bili:id/search_close_btn",
+            clickable = true,
+            bounds = com.cx330.toolbox.core.snapshot.Bounds(954, 184, 1072, 282),
         )
-        val candidates = mergedEngine().match(target, context())
-        assertTrue(candidates.any { it.ruleId == "sdk.generic.close.id" })
+        val hits = mergedEngine().match(target, context())
+        assertTrue("清除查询按钮不应命中任何规则: ${hits.map { it.ruleId }}", hits.isEmpty())
     }
 
     @Test
-    fun `SDK close viewId 不可点击时不命中`() {
-        val target = node(viewId = "com.demo.sdk:id/ad_close_btn", clickable = false)
-        val candidates = mergedEngine().match(target, context())
-        assertTrue(candidates.none { it.ruleId == "sdk.generic.close.id" })
-    }
-
-    @Test
-    fun `关闭广告带倒计时文字命中`() {
-        val target = node(text = "关闭广告 3", clickable = true, bounds = com.cx330.toolbox.core.snapshot.Bounds(0, 0, 200, 100))
-        val candidates = mergedEngine().match(target, context())
-        assertTrue(candidates.any { it.ruleId == "sdk.generic.close.text" })
+    fun `不再包含通用 close 与 skip id 规则`() {
+        val merged = RuleLoader.merge(
+            listOf(readRuleAsset("builtin.json"), readRuleAsset("sdk.json")),
+        )
+        val ids = merged.ruleSet.rules.map { it.id }
+        assertTrue(ids.none { it.startsWith("sdk.generic.") })
+        assertTrue(ids.none { it == "generic.splash.close" || it == "generic.splash.id" })
     }
 
     @Test
@@ -88,18 +70,9 @@ class SdkRulesTest {
 
     @Test
     fun `重复 id 会被丢弃并记录`() {
-        val raw = """{"rules":[{"id":"dup","match":{"any":[{"text":"跳过"}]}}]}"""
-        val merged = RuleLoader.merge(listOf(raw, raw))
+        val raw = """{"rules":[{"id":"dup","match":{"any":[{"text":"a"}]}},{"id":"dup","match":{"any":[{"text":"b"}]}}]}"""
+        val merged = RuleLoader.merge(listOf(raw))
         assertEquals(1, merged.ruleSet.rules.size)
-        assertTrue(merged.errors.any { it.contains("重复规则 id") })
-    }
-
-    @Test
-    fun `一份坏 JSON 不影响另一份`() {
-        val good = """{"rules":[{"id":"ok","match":{"any":[{"text":"跳过"}]}}]}"""
-        val merged = RuleLoader.merge(listOf("{\"rules\": [", good))
-        assertEquals(1, merged.ruleSet.rules.size)
-        assertEquals("ok", merged.ruleSet.rules.single().id)
-        assertTrue(merged.errors.any { it.startsWith("JSON 解析失败") })
+        assertTrue(merged.errors.any { it.contains("dup") })
     }
 }

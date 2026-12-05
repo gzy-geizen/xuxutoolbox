@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -14,7 +13,7 @@ import org.junit.Test
  */
 class RecentHitRecorderTest {
 
-    private fun hit(dryRun: Boolean = false, result: String = "clicked") = Hit(
+    private fun hit(result: String = "clicked") = Hit(
         timeMs = 1_000L,
         packageName = "com.demo.app",
         ruleId = "builtin.skip",
@@ -22,7 +21,6 @@ class RecentHitRecorderTest {
         bounds = "[0,100][200,200]",
         action = "click",
         result = result,
-        dryRun = dryRun,
     )
 
     @Test
@@ -42,13 +40,5 @@ class RecentHitRecorderTest {
         assertNotNull(recorded)
         assertEquals("builtin.skip", recorded!!.ruleId)
         assertEquals("clicked", recorded.result)
-    }
-
-    @Test
-    fun `试运行放行动作也写入最近命中`() {
-        val recorded = recentHitFor(gateAllowed = true) { hit(dryRun = true, result = "dry_run") }
-        assertNotNull(recorded)
-        assertTrue(recorded!!.dryRun)
-        assertEquals("dry_run", recorded.result)
     }
 }

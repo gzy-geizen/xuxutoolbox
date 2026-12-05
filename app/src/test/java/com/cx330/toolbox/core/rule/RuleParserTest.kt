@@ -156,10 +156,12 @@ class RuleParserTest {
     }
 
     @Test
-    fun `内置规则包含描述与 viewId 两类兜底`() {
+    fun `内置规则保留文字兜底但不再包含通用关闭 id`() {
         val result = RuleParser.parse(BuiltinRules.raw)
         val ids = result.ruleSet.rules.map { it.id }
         assertTrue(ids.contains("generic.splash.desc"))
-        assertTrue(ids.contains("generic.splash.id"))
+        // B 站搜索框误点后移除：通用 close/id 规则太宽，开屏由 GKD 规则负责
+        assertTrue(!ids.contains("generic.splash.id"))
+        assertTrue(!ids.contains("generic.splash.close"))
     }
 }

@@ -11,7 +11,6 @@ import com.cx330.toolbox.core.health.FrozenAlertNotifier
 import com.cx330.toolbox.core.health.HealthCheckScheduler
 import com.cx330.toolbox.core.health.ServiceHealth
 import com.cx330.toolbox.core.module.ModuleManager
-import com.cx330.toolbox.core.module.ShakeFallbackModule
 import com.cx330.toolbox.core.module.SkipSplashModule
 import com.cx330.toolbox.core.pipeline.SplashPipeline
 import com.cx330.toolbox.core.rule.RuleEngine
@@ -57,7 +56,7 @@ class MyAccessibilityService : AccessibilityService() {
         gkdEngine = loadGkdEngine()
         val configStore = ConfigStore(this)
         moduleManager = ModuleManager(
-            modules = listOf(SkipSplashModule({ engine }, { gkdEngine }), ShakeFallbackModule()),
+            modules = listOf(SkipSplashModule({ engine }, { gkdEngine })),
             isEnabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
         )
         pipeline = SplashPipeline(this) { moduleManager }

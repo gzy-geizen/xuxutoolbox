@@ -22,7 +22,6 @@ class CompiledRule(val rule: Rule) {
 
     fun matchesWindow(context: WindowContext): Boolean {
         if (!rule.appScope.allows(context.packageName)) return false
-        if (context.strictMode && rule.layer == "generic") return false
         val window = rule.window
         if (window.fullscreen && !context.isFullscreen) return false
         if (context.launchAgeMs > window.launchAgeMsMax) return false
