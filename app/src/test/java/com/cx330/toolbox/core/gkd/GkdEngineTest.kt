@@ -149,5 +149,31 @@ class GkdEngineTest {
         // actionMaximum=1：同一 App 内第二次不应再命中
         val second = engine.match("com.test", null, root, root.bounds, 1_100L)
         assertNull(second)
+        // 前台会话 epoch 变化 = 重新进入 App，app 级次数必须重置
+        assertNotNull(engine.match("com.test", null, root, root.bounds, 1_200L, appEpoch = 2L))
+    }
+
+    @Test
+    fun `无效或空规则包加载失败`() {
+        assertNull(GkdEngine.load("not json"))
+        assertNull(GkdEngine.load("{}"))
+        assertNull(GkdEngine.load("""{"apps":[]}"""))
+    }
+
+    @Test
+    fun `actionCd 会阻止冷却期内重复点击`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[{
+              "key":0,"name":"全屏广告-测试","resetMatch":"activity",
+              "actionMaximum":9,"actionCd":500,
+              "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]
+            }]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val root = tree()
+        assertNotNull(engine!!.match("com.test", "com.test.MainActivity", root, root.bounds, 1_000L))
+        assertNull(engine.match("com.test", "com.test.MainActivity", root, root.bounds, 1_100L))
+        assertNotNull(engine.match("com.test", "com.test.MainActivity", root, root.bounds, 1_600L))
     }
 }

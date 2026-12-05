@@ -14,11 +14,13 @@ import com.cx330.toolbox.core.debug.Hit
 import com.cx330.toolbox.core.debug.RecentHits
 import com.cx330.toolbox.core.gate.DangerousNodePolicy
 import com.cx330.toolbox.core.gkd.GkdEngine
+import com.cx330.toolbox.core.gkd.toGuard
 import com.cx330.toolbox.core.gkd.toRuleAction
 import com.cx330.toolbox.core.gate.SafetyGate
 import com.cx330.toolbox.core.module.CxEvent
 import com.cx330.toolbox.core.module.ModuleDecision
 import com.cx330.toolbox.core.module.ModuleManager
+import com.cx330.toolbox.core.module.SkipSplashModule
 import com.cx330.toolbox.core.rule.Candidate
 import com.cx330.toolbox.core.rule.Guard
 import com.cx330.toolbox.core.rule.WindowContext
@@ -71,6 +73,7 @@ class SplashPipeline(
 
     private var lastPackage: String? = null
     private var lastPackageAt = 0L
+    private var sessionEpoch = 0L
     /** 最近一次 WINDOW_STATE_CHANGED 的 Activity 名；内容事件不携带时用它兜底。 */
     private var lastActivityName: String? = null
 
@@ -106,17 +109,26 @@ class SplashPipeline(
         if (pkg != lastPackage) {
             lastPackage = pkg
             lastPackageAt = now
+            lastActivityName = null
+            sessionEpoch += 1
             newApp = true
         }
+        val eventType = event.eventType
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            event.className?.toString()?.let { lastActivityName = it }
+        }
+        val activityName = lastActivityName
 
         val config = configStore.snapshot()
         if (!config.enabled) return
         // 安全排除名单（支付/输入法/系统设置）与用户在应用列表里手动关掉的 App
         if (pkg in config.excludedPackages || pkg in config.disabledPackages) return
 
-        val launchAge = if (pkg == lastPackage) now - lastPackageAt else Long.MAX_VALUE
+        val launchAge = now - lastPackageAt
         val inAppEngine = gkdInAppProvider()
+        val moduleOn = moduleManagerProvider()?.isEnabled(SkipSplashModule.ID) ?: true
         val inAppEligible = config.inAppAdsEnabled &&
+            moduleOn &&
             inAppEngine != null &&
             inAppEngine.hasRuleFor(pkg) &&
             now - lastInAppScanAt.get() >= INAPP_SCAN_INTERVAL_MS
@@ -131,23 +143,14 @@ class SplashPipeline(
         if (now - lastSnapshotAt.get() < GLOBAL_SNAPSHOT_INTERVAL_MS) return
         if (!processing.compareAndSet(false, true)) return
         lastSnapshotAt.set(now)
-        val eventType = event.eventType
-        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.className?.toString()?.let { lastActivityName = it }
-        }
-        val activityName = if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.className?.toString()
-        } else {
-            lastActivityName
-        }
         val inSplashWindow = launchAge <= config.maxLaunchAgeMs
         if (!inSplashWindow) lastInAppScanAt.set(now)
         scope.launch {
             try {
                 if (inSplashWindow) {
-                    handle(pkg, windowId, launchAge, eventType, activityName, config)
+                    handle(pkg, windowId, launchAge, eventType, activityName, config, sessionEpoch)
                 } else if (inAppEngine != null) {
-                    handleInApp(pkg, windowId, activityName, config, inAppEngine)
+                    handleInApp(pkg, windowId, activityName, config, inAppEngine, sessionEpoch)
                 }
             } finally {
                 processing.set(false)
@@ -173,7 +176,7 @@ class SplashPipeline(
                         // 12306、迅雷这类整屏图片广告的命中条件在 contentDescription/区域上，
                         // 因此每隔 3 次探测做一次完整快照（约 150ms 一次），保证广告一出现就能命中。
                         val deepProbe = index % 3 == 0
-                        if (handle(probePkg, probeWindowId, age, eventType, activityName, probeConfig, deep = deepProbe)) {
+                        if (handle(probePkg, probeWindowId, age, eventType, lastActivityName, probeConfig, sessionEpoch, deep = deepProbe)) {
                             // 已经命中并处理过，不再继续探测，避免同一次启动反复扫描耗电。
                             return@launch
                         }
@@ -185,6 +188,61 @@ class SplashPipeline(
         }
     }
 
+    private fun nodeKeyOf(node: com.cx330.toolbox.core.snapshot.NodeSnapshot): String =
+        node.viewId + "|" + node.text + "|" + node.bounds
+
+    /** 统一的安全闸 + 执行 + 日志 + 统计入口，开屏与内广共用。 */
+    private suspend fun dispatchCandidate(
+        pkg: String,
+        windowId: Int,
+        candidate: Candidate,
+        moduleId: String,
+        config: ConfigSnapshot,
+        groupName: String? = null,
+    ): Boolean {
+        val node = candidate.node
+        val nodeKey = nodeKeyOf(node)
+        val gateDecision = gate.check(
+            windowId = windowId,
+            nodeKey = nodeKey,
+            packageName = pkg,
+            excludedPackages = config.excludedPackages,
+            guard = candidate.guard,
+        )
+        Log.d(
+            DEBUG_TAG,
+            "candidate module=" + moduleId + " rule=" + candidate.ruleId + " pkg=" + pkg +
+                " node='" + node.text + "' gated=" + gateDecision.reason,
+        )
+        if (!gateDecision.allowed) {
+            Diagnostics.onGated(pkg, candidate.ruleId, gateDecision.reason)
+            return false
+        }
+        gate.record(windowId, nodeKey)
+        val result = executor.execute(service, candidate, pkg)
+        val groupPart = if (groupName != null) " group=" + groupName else ""
+        Log.i(
+            ACTION_TAG,
+            "module=" + moduleId + " rule=" + candidate.ruleId + " pkg=" + pkg + groupPart +
+                " node='" + node.text + "' viewId=" + node.viewId + " cls=" + node.className +
+                " desc=" + node.contentDescription + " bounds=" + node.bounds +
+                " action=" + candidate.action.type + " result=" + result,
+        )
+        Diagnostics.onAction(packageName = pkg, ruleId = candidate.ruleId, nodeText = node.text, result = result)
+        RecentHits.add(
+            Hit(
+                timeMs = System.currentTimeMillis(),
+                packageName = pkg,
+                ruleId = candidate.ruleId,
+                nodeText = node.text,
+                bounds = node.bounds.toString(),
+                action = candidate.action.type,
+                result = result,
+            ),
+        )
+        return true
+    }
+
     /** App 内广告：事件驱动 + 500ms 节流地匹配 gkd-inapp 规则。 */
     private suspend fun handleInApp(
         pkg: String,
@@ -192,14 +250,16 @@ class SplashPipeline(
         activityName: String?,
         config: ConfigSnapshot,
         engine: GkdEngine,
+        sessionEpoch: Long,
     ): Boolean {
         val root = service.rootInActiveWindow ?: return false
         if (root.packageName?.toString() != pkg) return false
         val snapshot = collector.collect(root)
         val tree = snapshot.root ?: return false
         val hit = withContext(Dispatchers.Default) {
-            engine.match(pkg, activityName, tree, tree.bounds, SystemClock.uptimeMillis())
-        } ?: return false
+            engine.match(pkg, activityName, tree, tree.bounds, SystemClock.uptimeMillis(), sessionEpoch)
+        }
+        if (hit == null) return false
 
         val unsafe = DangerousNodePolicy.reason(hit.node)
         if (unsafe != null) {
@@ -208,50 +268,14 @@ class SplashPipeline(
             return false
         }
         val action = hit.toRuleAction() ?: return false
-        val guard = Guard(
-            cooldownMs = if (hit.actionCd > 0) hit.actionCd else Guard().cooldownMs,
-            maxActionsPerWindow = 1,
-        )
         val candidate = Candidate(
             ruleId = hit.ruleId,
             priority = 300,
             node = hit.node,
             action = action,
-            guard = guard,
+            guard = hit.toGuard(),
         )
-        val nodeKey = hit.node.viewId + "|" + hit.node.text + "|" + hit.node.bounds
-        val gateDecision = gate.check(
-            windowId = windowId,
-            nodeKey = nodeKey,
-            packageName = pkg,
-            excludedPackages = config.excludedPackages,
-            guard = guard,
-        )
-        if (!gateDecision.allowed) {
-            Diagnostics.onGated(pkg, hit.ruleId, gateDecision.reason)
-            return false
-        }
-        gate.record(windowId, nodeKey)
-        val result = executor.execute(service, candidate, pkg)
-        Log.i(
-            ACTION_TAG,
-            "module=in_app rule=" + hit.ruleId + " pkg=" + pkg + " group=" + hit.groupName +
-                " node='" + hit.node.text + "' viewId=" + hit.node.viewId +
-                " desc=" + hit.node.contentDescription + " action=" + action.type + " result=" + result,
-        )
-        Diagnostics.onAction(packageName = pkg, ruleId = hit.ruleId, nodeText = hit.node.text, result = result)
-        RecentHits.add(
-            Hit(
-                timeMs = System.currentTimeMillis(),
-                packageName = pkg,
-                ruleId = hit.ruleId,
-                nodeText = hit.node.text,
-                bounds = hit.node.bounds.toString(),
-                action = action.type,
-                result = result,
-            ),
-        )
-        return true
+        return dispatchCandidate(pkg, windowId, candidate, "in_app", config, hit.groupName)
     }
 
     private suspend fun handle(
@@ -261,6 +285,7 @@ class SplashPipeline(
         eventType: Int,
         activityName: String?,
         config: ConfigSnapshot,
+        sessionEpoch: Long = 0L,
         deep: Boolean = true,
     ): Boolean {
         val manager = moduleManagerProvider() ?: return false
@@ -270,7 +295,7 @@ class SplashPipeline(
         val rootPackage = root.packageName?.toString()
         if (rootPackage != pkg) return false
         val context = buildContext(pkg, launchAge, root, activityName)
-        val event = CxEvent(eventType, windowId, pkg, launchAge)
+        val event = CxEvent(eventType, windowId, pkg, launchAge, sessionEpoch)
 
         // 快路径：按关键字定向搜节点。冷启动时目标 App 主线程很忙，
         // 全树遍历会被预算截断（nodes=1 truncated=true），定向搜索更可靠。
@@ -320,61 +345,7 @@ class SplashPipeline(
             action = decision.action,
             guard = decision.guard,
         )
-        val nodeKey = "${decision.node.viewId}|${decision.node.text}|${decision.node.bounds}"
-        // 规则自己声明的 guard（冷却/每窗口次数）也要参与判定，和全局上限取更严格的一侧。
-        val gateDecision = gate.check(
-            windowId = windowId,
-            nodeKey = nodeKey,
-            packageName = pkg,
-            excludedPackages = config.excludedPackages,
-            guard = decision.guard,
-        )
-        if (!gateDecision.allowed) {
-            Diagnostics.onGated(pkg, decision.ruleId, gateDecision.reason)
-        }
-        Log.d(
-            DEBUG_TAG,
-            "candidate module=${decision.moduleId} rule=${decision.ruleId} pkg=$pkg " +
-                "node='${decision.node.text}' gated=${gateDecision.reason} " +
-                "decisions=${decisions.size}",
-        )
-
-        val result = when {
-            !gateDecision.allowed -> "gated:${gateDecision.reason}"
-            else -> {
-                gate.record(windowId, nodeKey)
-                executor.execute(service, candidate, pkg)
-            }
-        }
-
-        Log.i(
-            ACTION_TAG,
-            "module=${decision.moduleId} rule=${decision.ruleId} pkg=$pkg node='${decision.node.text}' " +
-                "viewId=${decision.node.viewId} cls=${decision.node.className} " +
-                "desc=${decision.node.contentDescription} bounds=${decision.node.bounds} " +
-                "action=${decision.action.type} result=$result",
-        )
-        // 被安全闸拦截的动作只计入「拦截」统计（onGated），不重复计入命中统计，
-        // 也不写入「最近命中」——否则首页会把「被拦下」显示成「它刚才想点什么」。
-        if (gateDecision.allowed) {
-            Diagnostics.onAction(
-                packageName = pkg,
-                ruleId = decision.ruleId,
-                nodeText = decision.node.text,
-                result = result,
-            )
-        }
-        recentHitFor(gateDecision.allowed) {
-            Hit(
-                timeMs = System.currentTimeMillis(),
-                packageName = pkg,
-                ruleId = decision.ruleId,
-                nodeText = decision.node.text,
-                bounds = decision.node.bounds.toString(),
-                action = decision.action.type,
-                result = result,
-            )
-        }?.let(RecentHits::add)
+        dispatchCandidate(pkg, windowId, candidate, decision.moduleId, config)
         return true
     }
 

@@ -8,11 +8,11 @@ import com.cx330.toolbox.core.snapshot.NodeSnapshot
  */
 class ModuleManager(
     private val modules: List<Module>,
-    private val isEnabled: (moduleId: String) -> Boolean,
+    private val enabled: (moduleId: String) -> Boolean,
 ) {
 
     fun enabledModules(): List<Module> =
-        modules.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
+        modules.filter { enabled(it.id) }.sortedByDescending { it.priority }
 
     fun decide(
         event: CxEvent,
@@ -29,6 +29,8 @@ class ModuleManager(
     }
 
     fun modules(): List<Module> = modules
+
+    fun isEnabled(moduleId: String): Boolean = enabled(moduleId)
 
     fun hasAppRule(packageName: String): Boolean =
         enabledModules().any { it.hasAppRule(packageName) }

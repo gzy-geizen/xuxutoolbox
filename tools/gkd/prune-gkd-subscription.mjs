@@ -148,11 +148,13 @@ function acceptRule(rawRule) {
   report.rules++;
   const r = cleanRule(rawRule);
   if (!(r.matches?.length || r.anyMatches?.length)) { drop('no_selector'); return null; }
-  if (r.preKeys) { drop('pre_keys'); return null; }
-  if (r.matchRoot) { drop('match_root'); return null; }
+  if (rawRule.preKeys != null) { drop('pre_keys'); return null; }
+  if (rawRule.matchRoot === true) { drop('match_root'); return null; }
+  if (rawRule.enable === false) { drop('disabled_rule'); return null; }
   if (r.action && !['clickNode', 'clickCenter', 'click'].includes(r.action)) { drop('action_' + r.action); return null; }
   if (!keepStructural && !hasIdentifyingAttr(r)) { drop('structural_only'); return null; }
   if (keepStructural) {
+    if (rawRule.position != null) { drop('position_action'); return null; }
     const sels = [].concat(r.matches || [], r.anyMatches || [], r.excludeMatches || [], r.excludeAllMatches || []);
     for (const s of sels) {
       const u = selectorUnsupported(s);
@@ -168,6 +170,7 @@ const globalGroups = [];
 if (profile !== 'inapp') {
   for (const g of sub.globalGroups || []) {
     if (!categoryOf(g.name)) continue;
+    if (g.enable === false) { drop('disabled_group'); continue; }
     report.groups++;
     const rules = [];
     const seen = new Set();
@@ -196,6 +199,7 @@ for (const app of sub.apps || []) {
   for (const g of app.groups || []) {
     const category = categoryOf(g.name);
     if (!category) continue;
+    if (g.enable === false) { drop('disabled_group'); continue; }
     report.groups++;
     const rules = [];
     const seen = new Set();

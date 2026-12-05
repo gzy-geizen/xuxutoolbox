@@ -2,10 +2,10 @@
 
 一个本地运行、不联网的 Android 小工具，目前主要功能是**自动跳过 App 开屏广告和 App 内广告**。
 
-当前正式版：**1.5.1**（versionCode 15）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前正式版：**1.5.2**（versionCode 16）。安装包与发布说明见 [Releases](https://github.com/gzy-geizen/xuxutoolbox/releases)；历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 - 不申请网络权限，不上传任何数据
-- 内置 155 个 App 的开屏规则 + 697 个 App 的内广规则（源自 GKD 社区订阅精简，详见「规则来源与借鉴声明」），也支持自己抓取广告页、点一下「跳过」生成规则
+- 内置 155 个 App 的开屏规则 + 692 个 App 的内广规则（源自 GKD 社区订阅精简，详见「规则来源与借鉴声明」），也支持自己抓取广告页、点一下「跳过」生成规则
 - 规则工坊内置**使用说明**，照着顺序做，不用看懂节点树
 - 手账风格界面，支持深色模式
 
@@ -38,7 +38,7 @@
 
 在 App 使用过程中，自动关闭弹出来的广告。
 
-- 覆盖「局部广告 / 全屏广告 / 分段广告」三类：内置 2129 条内广规则、697 个 App。
+- 覆盖「局部广告 / 全屏广告 / 分段广告」三类：内置 1918 条内广规则、692 个 App。
 - 只在当前 App 有内广规则时监听窗口变化，事件驱动 + 500ms 节流，不轮询。
 - 命中后同样经过危险节点否决（搜索/清除/同意/退出/支付等词一律不点）与安全闸。
 - 详情页有独立开关「App 内广告」，可单独关闭而不影响开屏跳过。
@@ -174,7 +174,7 @@ app/src/main/assets/rules/gkd-splash.json  内置的 GKD 精简开屏规则（�
 内置的开屏广告规则来自第三方 GKD 规则订阅 **AIsouler/GKD_subscription**（[仓库](https://github.com/AIsouler/GKD_subscription)），App 内广告规则来自 **Lin-arm/GKD_subscription**（[仓库](https://github.com/Lin-arm/GKD_subscription)），经精简后用于本项目：
 
 - 开屏：只保留原订阅中分类为「开屏广告」的规则组（157 组 / 237 条，覆盖 155 个 App）；
-- 内广：只保留「局部广告 / 全屏广告 / 分段广告」三类（1186 组精简为 2129 条，覆盖 697 个 App），并丢弃当前引擎不支持的语法；
+- 内广：只保留「局部广告 / 全屏广告 / 分段广告」三类（1186 组精简为 1918 条，覆盖 692 个 App），并丢弃当前引擎不支持的语法；
 - 去掉重复规则、纯结构规则等条目；
 - **规则版权归原订阅作者所有**，本项目仅按原作者要求注明来源；
 - 若原作者不同意再分发，请停止分发并删除 `app/src/main/assets/rules/gkd-splash.json` 与 `gkd-inapp.json`；

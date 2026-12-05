@@ -60,7 +60,7 @@ class MyAccessibilityService : AccessibilityService() {
         val configStore = ConfigStore(this)
         moduleManager = ModuleManager(
             modules = listOf(SkipSplashModule({ engine }, { gkdEngine })),
-            isEnabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
+            enabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
         )
         pipeline = SplashPipeline(this, { moduleManager }, { gkdInAppEngine })
 
@@ -153,9 +153,10 @@ class MyAccessibilityService : AccessibilityService() {
     private fun loadGkdEngine(asset: String): GkdEngine? {
         return try {
             val text = assets.open(asset).bufferedReader().use { it.readText() }
-            val engine = GkdEngine.load(text)
+            val result = GkdEngine.loadWithError(text)
+            val engine = result.engine
             if (engine == null) {
-                Log.e(TAG, "gkd rules failed to load: " + asset)
+                Log.e(TAG, "gkd rules failed to load: " + asset + " reason=" + result.error)
             } else {
                 Log.i(
                     TAG,

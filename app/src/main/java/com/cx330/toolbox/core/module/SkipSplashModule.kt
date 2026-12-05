@@ -41,6 +41,7 @@ class SkipSplashModule(
             root = tree,
             screenBounds = tree.bounds,
             nowMs = SystemClock.uptimeMillis(),
+            appEpoch = event.sessionEpoch,
         )
         if (gkdHit != null) {
             return listOf(

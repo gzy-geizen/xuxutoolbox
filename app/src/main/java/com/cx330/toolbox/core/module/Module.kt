@@ -11,6 +11,8 @@ data class CxEvent(
     val windowId: Int,
     val packageName: String,
     val launchAgeMs: Long,
+    /** 前台会话序号：同 App 每次重新回到前台递增，用于重置 app 级规则状态。 */
+    val sessionEpoch: Long = 1L,
 )
 
 /** 模块给出的一个决策。 */

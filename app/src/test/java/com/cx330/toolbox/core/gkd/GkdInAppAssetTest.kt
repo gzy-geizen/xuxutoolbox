@@ -29,14 +29,16 @@ class GkdInAppAssetTest {
         val engine = GkdEngine.load(file!!.readText())
         assertNotNull(engine)
         assertEquals("dropped: " + engine!!.loadErrors, 0, engine.droppedRules)
-        assertEquals(true, engine.loadedRules >= 2100)
-        assertEquals(true, engine.ruleAppCount() >= 650)
+        assertEquals(1918, engine.loadedRules)
+        assertEquals(692, engine.ruleAppCount())
     }
 
     @Test
     fun `B站搜索清除按钮不会命中内广规则`() {
         val file = findAsset() ?: return
-        val engine = GkdEngine.load(file.readText()) ?: return
+        val engine = GkdEngine.load(file.readText())
+        assertNotNull(engine)
+        engine!!
         val close = NodeSnapshot(
             viewId = "tv.danmaku.bili:id/search_close_btn",
             className = "android.widget.ImageView",
@@ -64,10 +66,12 @@ class GkdInAppAssetTest {
         val json = """
             {"apps":[{"pkg":"com.test","groups":[{
               "key":0,"name":"全屏广告-测试","resetMatch":"activity",
-              "rules":[{"key":0,"matches":["[text="跳过"]"],"action":"clickNode"}]
+              "rules":[{"key":0,"matches":["[text=\"跳过\"]"],"action":"clickNode"}]
             }]}]}
         """.trimIndent()
-        val engine = GkdEngine.load(json) ?: return
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        engine!!
         val skip = NodeSnapshot(
             text = "跳过",
             className = "android.widget.TextView",
@@ -92,7 +96,7 @@ class GkdInAppAssetTest {
         val json = """
             {"apps":[{"pkg":"com.test","groups":[{
               "key":0,"name":"全屏广告-测试","resetMatch":"activity",
-              "rules":[{"key":0,"activityIds":[".MainActivity"],"matches":["[text="跳过"]"]}]
+              "rules":[{"key":0,"activityIds":[".MainActivity"],"matches":["[text=\"跳过\"]"]}]
             }]}]}
         """.trimIndent()
         val engine = GkdEngine.load(json) ?: return

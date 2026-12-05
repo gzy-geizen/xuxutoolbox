@@ -1,5 +1,6 @@
 package com.cx330.toolbox.core.gkd
 
+import com.cx330.toolbox.core.rule.Guard
 import com.cx330.toolbox.core.rule.RuleAction
 import com.cx330.toolbox.core.snapshot.Bounds
 import com.cx330.toolbox.core.snapshot.NodeSnapshot
@@ -9,18 +10,20 @@ import kotlinx.serialization.json.Json
 data class GkdHit(
     val ruleId: String,
     val groupName: String,
-    val ruleName: String?,
     /** click / tap / gesture-center / back */
     val actionType: String,
     val node: NodeSnapshot,
     val tapXRatio: Float? = null,
     val tapYRatio: Float? = null,
     val actionCd: Long = 0L,
-    val actionMaximum: Int? = null,
-    val source: String = "gkd",
 )
 
 /** 把 GKD 命中转换成项目统一的点击动作。 */
+fun GkdHit.toGuard(): Guard = Guard(
+    cooldownMs = if (actionCd > 0) actionCd else Guard().cooldownMs,
+    maxActionsPerWindow = 1,
+)
+
 fun GkdHit.toRuleAction(): RuleAction? = when (actionType) {
     "click" -> RuleAction(type = "click", fallback = "gesture-center")
     "gesture-center" -> RuleAction(type = "gesture-center", fallback = "none")
@@ -57,12 +60,7 @@ class GkdEngine private constructor(
 
     data class CompiledGroup(
         val name: String,
-        val category: String?,
-        val matchTime: Long?,
-        val actionMaximum: Int?,
-        val resetMatch: String,
         val rules: List<CompiledRule>,
-        val isGlobal: Boolean,
         val disableIfAppGroupMatch: String?,
         val excludePackages: Set<String>,
     )
@@ -115,7 +113,9 @@ class GkdEngine private constructor(
         root: NodeSnapshot,
         screenBounds: Bounds,
         nowMs: Long,
+        appEpoch: Long = 0L,
     ): GkdHit? {
+        if (states.size > 4096) states.clear()
         val groups = ArrayList<CompiledGroup>(4)
         apps[packageName]?.let { groups += it }
         for (g in globals) if (globalApplies(g, packageName)) groups += g
@@ -126,7 +126,8 @@ class GkdEngine private constructor(
             for (rule in group.rules) {
                 if (!activityAllowed(rule, activityName)) continue
 
-                val token = if (rule.resetMatch == "app") packageName else packageName + "|" + (activityName ?: "")
+                val session = packageName + "#" + appEpoch
+                val token = if (rule.resetMatch == "app") session else session + "|" + (activityName ?: "")
                 val stateKey = packageName + "|" + rule.id
                 val state = states.getOrPut(stateKey) { RuleState(token, 0, 0L, nowMs) }
                 if (state.token != token) {
@@ -152,13 +153,11 @@ class GkdEngine private constructor(
                 return GkdHit(
                     ruleId = rule.id,
                     groupName = group.name,
-                    ruleName = rule.name,
                     actionType = action.type,
                     node = target,
                     tapXRatio = action.xRatio,
                     tapYRatio = action.yRatio,
                     actionCd = rule.actionCd,
-                    actionMaximum = maximum,
                 )
             }
         }
@@ -214,12 +213,21 @@ class GkdEngine private constructor(
         private const val SAFETY_MAX_ACTIONS = 5
         private val json = Json { ignoreUnknownKeys = true }
 
-        fun load(jsonText: String): GkdEngine? {
+        data class LoadResult(val engine: GkdEngine?, val error: String?)
+
+        fun load(jsonText: String): GkdEngine? = loadWithError(jsonText).engine
+
+        fun loadWithError(jsonText: String): LoadResult {
             return try {
                 val bundle = json.decodeFromString(GkdBundle.serializer(), jsonText)
-                compile(bundle)
+                require(bundle.apps.isNotEmpty() || bundle.globalGroups.isNotEmpty()) {
+                    "empty rule bundle"
+                }
+                val engine = compile(bundle)
+                require(engine.loadedRules > 0) { "no valid rules" }
+                LoadResult(engine, null)
             } catch (e: Exception) {
-                null
+                LoadResult(null, e.message ?: e.javaClass.simpleName)
             }
         }
 
@@ -263,12 +271,7 @@ class GkdEngine private constructor(
                 if (rules.isEmpty()) return null
                 return CompiledGroup(
                     name = group.name,
-                    category = group.category,
-                    matchTime = groupMatchTime,
-                    actionMaximum = groupMax,
-                    resetMatch = groupReset,
                     rules = rules,
-                    isGlobal = isGlobal,
                     disableIfAppGroupMatch = disableIf,
                     excludePackages = excludes.toSet(),
                 )
