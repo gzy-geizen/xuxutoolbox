@@ -74,6 +74,7 @@ class SplashPipeline(
     private var lastPackage: String? = null
     private var lastPackageAt = 0L
     private var sessionEpoch = 0L
+    private var lastForegroundPackage: String? = null
     /** 最近一次 WINDOW_STATE_CHANGED 的 Activity 名；内容事件不携带时用它兜底。 */
     private var lastActivityName: String? = null
 
@@ -105,12 +106,22 @@ class SplashPipeline(
         val now = SystemClock.uptimeMillis()
         if (event.eventType !in PROCESSABLE_EVENTS) return
 
-        var newApp = false
-        if (pkg != lastPackage) {
-            lastPackage = pkg
-            lastPackageAt = now
+        // 前台包变化（含桌面、状态栏、本工具箱自身）都算一次新会话：
+        // A→桌面→A 也要重新计次；否则 app 重置类规则在 warm 回前台后不生效。
+        var foregroundChanged = false
+        if (pkg != lastForegroundPackage) {
+            lastForegroundPackage = pkg
             lastActivityName = null
             sessionEpoch += 1
+            foregroundChanged = true
+        }
+        if (pkg == service.packageName || pkg.startsWith("com.android.systemui")) return
+        if (pkg in launcherPackages) return
+
+        var newApp = false
+        if (foregroundChanged || pkg != lastPackage) {
+            lastPackage = pkg
+            lastPackageAt = now
             newApp = true
         }
         val eventType = event.eventType
