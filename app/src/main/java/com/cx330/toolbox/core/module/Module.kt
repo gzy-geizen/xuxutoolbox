@@ -13,6 +13,8 @@ data class CxEvent(
     val launchAgeMs: Long,
     /** 前台会话序号：同 App 每次重新回到前台递增，用于重置 app 级规则状态。 */
     val sessionEpoch: Long = 1L,
+    /** 用户已屏蔽的规则 id；所有模块都应跳过。 */
+    val blockedRuleIds: Set<String> = emptySet(),
 )
 
 /** 模块给出的一个决策。 */
@@ -26,6 +28,8 @@ data class ModuleDecision(
     val guard: Guard = Guard(),
     /** 决策来源：rule=自有规则；gkd=内置 GKD 兼容规则。 */
     val source: String = "rule",
+    /** 真正执行成功后回调（GKD 用它做 actionMaximum/actionCd 计数）。 */
+    val onExecuted: (() -> Unit)? = null,
 )
 
 /**

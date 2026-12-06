@@ -110,6 +110,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 "点击" to summary.clickCount,
                 "拦截" to summary.gatedCount,
                 "无候选" to summary.noCandidateCount,
+                "内广扫描" to summary.inAppScans,
+                "内广命中" to summary.inAppHits,
+                "内广拦截" to summary.inAppGated,
+                "内广无命中" to summary.inAppNoHit,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 stats.chunked(3).forEach { row ->
@@ -142,6 +146,14 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+
+            summary.lastInAppReason?.let { reason ->
+                Text(
+                    text = "最近内广：" + reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JournalColors.inkSoft,
+                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

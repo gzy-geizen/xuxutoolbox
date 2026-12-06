@@ -123,7 +123,7 @@ fun AppListScreen(onBack: () -> Unit) {
         )
 
         Text(
-            text = "${filtered.size} 个应用 · 关闭开关后不再跳过 · 点「策略」可单独设置",
+            text = "${filtered.size} 个应用 · 开屏/内广可分开关闭",
             style = MaterialTheme.typography.bodySmall,
             color = JournalColors.inkSoft,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
@@ -204,6 +204,9 @@ private fun AppRow(app: AppEntry, config: ConfigStore, onChanged: () -> Unit) {
     var enabled by remember(app.packageName, safetyExcluded, config.disabledPackages) {
         mutableStateOf(!safetyExcluded && config.isAppEnabled(app.packageName))
     }
+    var inAppEnabled by remember(app.packageName, config.inAppAdsEnabled, config.inAppDisabledPackages) {
+        mutableStateOf(config.isInAppEnabledFor(app.packageName))
+    }
 
     val interaction = remember { MutableInteractionSource() }
     val toggle = {
@@ -256,17 +259,47 @@ private fun AppRow(app: AppEntry, config: ConfigStore, onChanged: () -> Unit) {
                 )
             }
         }
-        Switch(
-            checked = enabled,
-            enabled = !safetyExcluded,
-            onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = JournalColors.card,
-                checkedTrackColor = JournalColors.caramel,
-                uncheckedThumbColor = JournalColors.card,
-                uncheckedTrackColor = JournalColors.border,
-            ),
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "开屏",
+                style = MaterialTheme.typography.bodySmall,
+                color = JournalColors.inkSoft,
+            )
+            Switch(
+                checked = enabled,
+                enabled = !safetyExcluded,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = JournalColors.card,
+                    checkedTrackColor = JournalColors.caramel,
+                    uncheckedThumbColor = JournalColors.card,
+                    uncheckedTrackColor = JournalColors.border,
+                ),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "内广",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JournalColors.inkSoft,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                Switch(
+                    checked = inAppEnabled,
+                    enabled = !safetyExcluded && config.inAppAdsEnabled,
+                    onCheckedChange = {
+                        inAppEnabled = it
+                        config.setInAppEnabledFor(app.packageName, it)
+                        onChanged()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = JournalColors.card,
+                        checkedTrackColor = JournalColors.caramel,
+                        uncheckedThumbColor = JournalColors.card,
+                        uncheckedTrackColor = JournalColors.border,
+                    ),
+                )
+            }
+        }
     }
 }
 

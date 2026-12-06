@@ -56,7 +56,11 @@ class SplashPipeline(
     // 用 immediate 会让协程体在 onAccessibilityEvent 内同步执行（含快照遍历），
     // 事件密集时会把主线程压住，系统会出现 "wait for adding window timeout" 并停止派发事件。
     private val collector = SnapshotCollector(maxNodes = 400, maxDepth = 20, budgetMs = 60L)
-    private val gate = SafetyGate()
+    /** 内广专用：给树尾/深层弹窗更大预算，避免 60ms 截断。 */
+    private val inAppCollector = SnapshotCollector(maxNodes = 600, maxDepth = 30, budgetMs = 150L)
+    /** 内广树被预算截断时的深度重试。 */
+    private val inAppDeepCollector = SnapshotCollector(maxNodes = 1000, maxDepth = 40, budgetMs = 300L)
+    private val gate = SafetyGate(perWindowMax = 5)
     private val executor = ClickExecutor()
     private val configStore = ConfigStore(service)
     private val scope = CoroutineScope(
@@ -70,10 +74,15 @@ class SplashPipeline(
     private val processing = AtomicBoolean(false)
     private val lastSnapshotAt = AtomicLong(0L)
     private val lastInAppScanAt = AtomicLong(0L)
+    private val inAppTrailingPackages: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
     private var lastPackage: String? = null
     private var lastPackageAt = 0L
     private var sessionEpoch = 0L
+    private var inAppMissStreak = 0
+    private var inAppScanIntervalMs = INAPP_SCAN_INTERVAL_MS
+    private var lastScannedActivity: String? = null
     private var lastForegroundPackage: String? = null
     /** 最近一次 WINDOW_STATE_CHANGED 的 Activity 名；内容事件不携带时用它兜底。 */
     private var lastActivityName: String? = null
@@ -98,10 +107,16 @@ class SplashPipeline(
         }
     }
 
+    /** WSC 的 className 不一定是 Activity（可能是 FrameLayout/Fragment）；只接受像 Activity 的类名，避免污染规则过滤。 */
+    internal fun isLikelyActivityName(name: String?): Boolean {
+        if (name == null || !name.contains('.')) return false
+        if (name.startsWith("android.") || name.startsWith("androidx.")) return false
+        if (name.endsWith("Fragment")) return false
+        return name.contains("Activity") || name.contains("Screen")
+    }
+
     fun onEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == service.packageName || pkg.startsWith("com.android.systemui")) return
-        if (pkg in launcherPackages) return
 
         val now = SystemClock.uptimeMillis()
         if (event.eventType !in PROCESSABLE_EVENTS) return
@@ -126,33 +141,52 @@ class SplashPipeline(
         }
         val eventType = event.eventType
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.className?.toString()?.let { lastActivityName = it }
+            val rawActivity = event.className?.toString()
+            if (isLikelyActivityName(rawActivity)) lastActivityName = rawActivity
         }
         val activityName = lastActivityName
+        if (activityName != lastScannedActivity) {
+            lastScannedActivity = activityName
+            inAppMissStreak = 0
+            inAppScanIntervalMs = INAPP_SCAN_INTERVAL_MS
+        }
 
         val config = configStore.snapshot()
         if (!config.enabled) return
+        if (config.pausedUntil > System.currentTimeMillis()) return
         // 安全排除名单（支付/输入法/系统设置）与用户在应用列表里手动关掉的 App
         if (pkg in config.excludedPackages || pkg in config.disabledPackages) return
 
         val launchAge = now - lastPackageAt
         val inAppEngine = gkdInAppProvider()
-        val moduleOn = moduleManagerProvider()?.isEnabled(SkipSplashModule.ID) ?: true
-        val inAppEligible = config.inAppAdsEnabled &&
-            moduleOn &&
+        val inAppConfigured = canScanInApp(pkg, config) &&
             inAppEngine != null &&
-            inAppEngine.hasRuleFor(pkg) &&
-            now - lastInAppScanAt.get() >= INAPP_SCAN_INTERVAL_MS
-        if (launchAge > config.maxLaunchAgeMs && !inAppEligible) return
+            inAppEngine.hasRuleFor(pkg)
+        val inAppEligible = inAppConfigured && now - lastInAppScanAt.get() >= inAppScanIntervalMs
+        if (launchAge > config.maxLaunchAgeMs && !inAppConfigured) return
+        // 内广事件被节流丢掉时，安排一次尾沿扫描；静态暂停页只发一次事件，不补扫就永久漏。
+        if (launchAge > config.maxLaunchAgeMs && !inAppEligible) {
+            scheduleTrailingInApp(pkg, event.windowId)
+            return
+        }
 
         val windowId = event.windowId
         val last = lastHandledAt[windowId] ?: 0L
-        if (now - last < WINDOW_THROTTLE_MS) return
+        if (now - last < WINDOW_THROTTLE_MS) {
+            if (inAppConfigured) scheduleTrailingInApp(pkg, windowId)
+            return
+        }
         lastHandledAt[windowId] = now
 
         // 再加一道全局节流：同一时间只允许一个快照/匹配在跑。
-        if (now - lastSnapshotAt.get() < GLOBAL_SNAPSHOT_INTERVAL_MS) return
-        if (!processing.compareAndSet(false, true)) return
+        if (now - lastSnapshotAt.get() < GLOBAL_SNAPSHOT_INTERVAL_MS) {
+            if (inAppConfigured) scheduleTrailingInApp(pkg, windowId)
+            return
+        }
+        if (!processing.compareAndSet(false, true)) {
+            if (inAppConfigured) scheduleTrailingInApp(pkg, windowId)
+            return
+        }
         lastSnapshotAt.set(now)
         val inSplashWindow = launchAge <= config.maxLaunchAgeMs
         if (!inSplashWindow) lastInAppScanAt.set(now)
@@ -161,7 +195,9 @@ class SplashPipeline(
                 if (inSplashWindow) {
                     handle(pkg, windowId, launchAge, eventType, activityName, config, sessionEpoch)
                 } else if (inAppEngine != null) {
-                    handleInApp(pkg, windowId, activityName, config, inAppEngine, sessionEpoch)
+                    updateInAppBackoff(
+                        handleInApp(pkg, windowId, activityName, config, inAppEngine, sessionEpoch),
+                    )
                 }
             } finally {
                 processing.set(false)
@@ -202,6 +238,19 @@ class SplashPipeline(
     private fun nodeKeyOf(node: com.cx330.toolbox.core.snapshot.NodeSnapshot): String =
         node.viewId + "|" + node.text + "|" + node.bounds
 
+    /** activity 未知时只允许“像广告关闭按钮”的目标，避免跨页面误点。 */
+    private fun isAdCloseLike(node: com.cx330.toolbox.core.snapshot.NodeSnapshot): Boolean {
+        val words = arrayOf("关闭", "跳过", "close", "×", "✕")
+        val candidates = sequence {
+            yield(node)
+            yieldAll(node.children)
+        }
+        return candidates.any { item ->
+            val fields = listOfNotNull(item.text, item.contentDescription, item.viewId)
+            fields.any { field -> words.any { word -> field.contains(word, ignoreCase = true) } }
+        }
+    }
+
     /** 统一的安全闸 + 执行 + 日志 + 统计入口，开屏与内广共用。 */
     private suspend fun dispatchCandidate(
         pkg: String,
@@ -227,9 +276,9 @@ class SplashPipeline(
         )
         if (!gateDecision.allowed) {
             Diagnostics.onGated(pkg, candidate.ruleId, gateDecision.reason)
+            if (moduleId == "in_app") Diagnostics.onInAppGated(pkg, candidate.ruleId, gateDecision.reason)
             return false
         }
-        gate.record(windowId, nodeKey)
         val result = executor.execute(service, candidate, pkg)
         val groupPart = if (groupName != null) " group=" + groupName else ""
         Log.i(
@@ -240,6 +289,8 @@ class SplashPipeline(
                 " action=" + candidate.action.type + " result=" + result,
         )
         Diagnostics.onAction(packageName = pkg, ruleId = candidate.ruleId, nodeText = node.text, result = result)
+        val succeeded = isSuccessfulResult(result)
+        if (succeeded) gate.record(windowId, nodeKey)
         RecentHits.add(
             Hit(
                 timeMs = System.currentTimeMillis(),
@@ -251,7 +302,81 @@ class SplashPipeline(
                 result = result,
             ),
         )
-        return true
+        return succeeded
+    }
+
+    /** 内广是否允许扫描（正常路径/尾沿补扫/服务重连共用；模块关闭时一律不扫）。 */
+    private fun canScanInApp(pkg: String, config: ConfigSnapshot): Boolean =
+        config.enabled &&
+            config.inAppAdsEnabled &&
+            (moduleManagerProvider()?.isEnabled(SkipSplashModule.ID) ?: true) &&
+            pkg !in config.inAppDisabledPackages &&
+            config.enabledInAppCategories.isNotEmpty()
+
+    private fun updateInAppBackoff(acted: Boolean) {
+        if (acted) {
+            inAppMissStreak = 0
+            inAppScanIntervalMs = INAPP_SCAN_INTERVAL_MS
+        } else {
+            inAppMissStreak++
+            inAppScanIntervalMs = InAppScanPolicy.nextIntervalMs(inAppMissStreak)
+        }
+    }
+
+    /** 内广被 500ms 节流/并发挡掉时的尾沿补扫；静态暂停页只有一次事件，必须补。 */
+    private fun scheduleTrailingInApp(pkg: String, fallbackWindowId: Int) {
+        if (!inAppTrailingPackages.add(pkg)) return
+        scope.launch {
+            try {
+                delay(INAPP_TRAILING_DELAY_MS)
+                val root = service.rootInActiveWindow ?: return@launch
+                if (root.packageName?.toString() != pkg) return@launch
+                val config = configStore.snapshot()
+                if (!canScanInApp(pkg, config)) return@launch
+                if (config.pausedUntil > System.currentTimeMillis()) return@launch
+                if (SystemClock.uptimeMillis() - lastPackageAt <= config.maxLaunchAgeMs) return@launch
+                val engine = gkdInAppProvider() ?: return@launch
+                if (!engine.hasRuleFor(pkg)) return@launch
+                var acquired = false
+                var attempt = 0
+                while (attempt < 5 && !acquired) {
+                    if (processing.compareAndSet(false, true)) {
+                        acquired = true
+                    } else {
+                        delay(300L)
+                        attempt++
+                    }
+                }
+                if (!acquired) return@launch
+                lastInAppScanAt.set(SystemClock.uptimeMillis())
+                try {
+                    updateInAppBackoff(
+                        handleInApp(
+                            pkg,
+                            root.windowId.takeIf { it != 0 } ?: fallbackWindowId,
+                            lastActivityName,
+                            config,
+                            engine,
+                            sessionEpoch,
+                        ),
+                    )
+                } finally {
+                    processing.set(false)
+                }
+            } finally {
+                inAppTrailingPackages.remove(pkg)
+            }
+        }
+    }
+
+    /** 服务重连后补扫一次：广告可能已经在屏上，不会再有新事件。 */
+    fun scanCurrentAppSoon() {
+        scope.launch {
+            delay(400L)
+            val root = service.rootInActiveWindow ?: return@launch
+            val pkg = root.packageName?.toString() ?: return@launch
+            scheduleTrailingInApp(pkg, root.windowId)
+        }
     }
 
     /** App 内广告：事件驱动 + 500ms 节流地匹配 gkd-inapp 规则。 */
@@ -265,28 +390,73 @@ class SplashPipeline(
     ): Boolean {
         val root = service.rootInActiveWindow ?: return false
         if (root.packageName?.toString() != pkg) return false
-        val snapshot = collector.collect(root)
+        var snapshot = inAppCollector.collect(root)
+        if (snapshot.truncated) snapshot = inAppDeepCollector.collect(root)
         val tree = snapshot.root ?: return false
-        val hit = withContext(Dispatchers.Default) {
-            engine.match(pkg, activityName, tree, tree.bounds, SystemClock.uptimeMillis(), sessionEpoch)
+        Diagnostics.onInAppScan()
+        Log.i(
+            DEBUG_TAG,
+            "inapp scan pkg=" + pkg + " act=" + activityName + " nodes=" + snapshot.nodeCount +
+                " truncated=" + snapshot.truncated + " elapsed=" + snapshot.elapsedMs + "ms",
+        )
+        val hits = withContext(Dispatchers.Default) {
+            engine.matchCandidates(
+                packageName = pkg,
+                activityName = activityName,
+                root = tree,
+                screenBounds = tree.bounds,
+                nowMs = SystemClock.uptimeMillis(),
+                appEpoch = sessionEpoch,
+                allowedCategories = config.enabledInAppCategories,
+                blockedRuleIds = config.blockedRuleIds,
+                allowUnknownActivity = true,
+            )
         }
-        if (hit == null) return false
-
-        val unsafe = DangerousNodePolicy.reason(hit.node)
-        if (unsafe != null) {
-            Diagnostics.onGated(pkg, hit.ruleId, "unsafe_node")
-            Log.w(ACTION_TAG, "inapp blocked unsafe rule=" + hit.ruleId + " word=" + unsafe + " node='" + hit.node.text + "'")
+        if (hits.isEmpty()) {
+            Diagnostics.onInAppNoHit(pkg, snapshot.nodeCount)
+            Log.i(
+                DEBUG_TAG,
+                "inapp no_hit pkg=" + pkg + " nodes=" + snapshot.nodeCount +
+                    " truncated=" + snapshot.truncated + " elapsed=" + snapshot.elapsedMs + "ms",
+            )
             return false
         }
-        val action = hit.toRuleAction() ?: return false
-        val candidate = Candidate(
-            ruleId = hit.ruleId,
-            priority = 300,
-            node = hit.node,
-            action = action,
-            guard = hit.toGuard(),
-        )
-        return dispatchCandidate(pkg, windowId, candidate, "in_app", config, hit.groupName)
+        Log.i(DEBUG_TAG, "inapp hits pkg=" + pkg + " rules=" + hits.map { it.ruleId })
+        for (hit in hits) {
+            if (activityName == null && !isAdCloseLike(hit.node)) {
+                Diagnostics.onInAppGated(pkg, hit.ruleId, "unknown_activity_unsafe")
+                Log.i(
+                    DEBUG_TAG,
+                    "inapp unknown_activity_skip rule=" + hit.ruleId + " node='" + hit.node.text + "'",
+                )
+                continue
+            }
+            val unsafe = DangerousNodePolicy.reason(hit.node)
+            if (unsafe != null) {
+                Diagnostics.onGated(pkg, hit.ruleId, "unsafe_node")
+                Diagnostics.onInAppGated(pkg, hit.ruleId, "unsafe_node")
+                Log.w(
+                    ACTION_TAG,
+                    "inapp blocked unsafe rule=" + hit.ruleId + " word=" + unsafe +
+                        " node='" + hit.node.text + "'",
+                )
+                continue
+            }
+            val action = hit.toRuleAction() ?: continue
+            val candidate = Candidate(
+                ruleId = hit.ruleId,
+                priority = 300,
+                node = hit.node,
+                action = action,
+                guard = hit.toGuard(maxPerWindow = 5),
+            )
+            if (dispatchCandidate(pkg, windowId, candidate, "in_app", config, hit.groupName)) {
+                engine.commit(hit, SystemClock.uptimeMillis())
+                Diagnostics.onInAppHit(pkg, hit.ruleId)
+                return true
+            }
+        }
+        return false
     }
 
     private suspend fun handle(
@@ -306,7 +476,7 @@ class SplashPipeline(
         val rootPackage = root.packageName?.toString()
         if (rootPackage != pkg) return false
         val context = buildContext(pkg, launchAge, root, activityName)
-        val event = CxEvent(eventType, windowId, pkg, launchAge, sessionEpoch)
+        val event = CxEvent(eventType, windowId, pkg, launchAge, sessionEpoch, config.blockedRuleIds)
 
         // 快路径：按关键字定向搜节点。冷启动时目标 App 主线程很忙，
         // 全树遍历会被预算截断（nodes=1 truncated=true），定向搜索更可靠。
@@ -337,27 +507,30 @@ class SplashPipeline(
         }
         if (decisions.isEmpty()) return false
 
-        val decision = decisions.firstOrNull { !DangerousNodePolicy.isDangerous(it.node) }
-        if (decision == null) {
-            val first = decisions.first()
-            Diagnostics.onGated(pkg, first.ruleId, "unsafe_node")
-            Log.w(
-                ACTION_TAG,
-                "blocked unsafe node rule=" + first.ruleId + " pkg=" + pkg +
-                    " text='" + first.node.text + "' desc='" + first.node.contentDescription +
-                    "' viewId=" + first.node.viewId,
+        for (decision in decisions) {
+            if (DangerousNodePolicy.isDangerous(decision.node)) {
+                Diagnostics.onGated(pkg, decision.ruleId, "unsafe_node")
+                Log.w(
+                    ACTION_TAG,
+                    "blocked unsafe node rule=" + decision.ruleId + " pkg=" + pkg +
+                        " text='" + decision.node.text + "' desc='" + decision.node.contentDescription +
+                        "' viewId=" + decision.node.viewId,
+                )
+                continue
+            }
+            val candidate = Candidate(
+                ruleId = decision.ruleId,
+                priority = decision.priority,
+                node = decision.node,
+                action = decision.action,
+                guard = decision.guard,
             )
-            return false
+            if (dispatchCandidate(pkg, windowId, candidate, decision.moduleId, config)) {
+                decision.onExecuted?.invoke()
+                return true
+            }
         }
-        val candidate = Candidate(
-            ruleId = decision.ruleId,
-            priority = decision.priority,
-            node = decision.node,
-            action = decision.action,
-            guard = decision.guard,
-        )
-        dispatchCandidate(pkg, windowId, candidate, decision.moduleId, config)
-        return true
+        return false
     }
 
     /** 按关键字定向搜索，构造合成树交给模块决策。 */
@@ -441,7 +614,11 @@ class SplashPipeline(
         private const val WINDOW_THROTTLE_MS = 20L
         private const val GLOBAL_SNAPSHOT_INTERVAL_MS = 30L
         private const val PROBE_TIMES = 130
-        private const val INAPP_SCAN_INTERVAL_MS = 500L
+        internal fun isSuccessfulResult(result: String): Boolean =
+            result == "clicked" || result == "gesture" || result == "tap_point" || result == "back"
+
+        private const val INAPP_SCAN_INTERVAL_MS = InAppScanPolicy.BASE_INTERVAL_MS
+        private const val INAPP_TRAILING_DELAY_MS = 600L
         private const val PROBE_INTERVAL_MS = 60L
         private val PROCESSABLE_EVENTS = setOf(
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,

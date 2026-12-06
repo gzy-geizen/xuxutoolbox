@@ -16,12 +16,14 @@ data class GkdHit(
     val tapXRatio: Float? = null,
     val tapYRatio: Float? = null,
     val actionCd: Long = 0L,
+    /** 引擎内部状态键；[GkdEngine.commit] 据此累计次数，调用方不要修改。 */
+    val stateKey: String = "",
 )
 
 /** 把 GKD 命中转换成项目统一的点击动作。 */
-fun GkdHit.toGuard(): Guard = Guard(
+fun GkdHit.toGuard(maxPerWindow: Int = 1): Guard = Guard(
     cooldownMs = if (actionCd > 0) actionCd else Guard().cooldownMs,
-    maxActionsPerWindow = 1,
+    maxActionsPerWindow = maxPerWindow,
 )
 
 fun GkdHit.toRuleAction(): RuleAction? = when (actionType) {
@@ -49,6 +51,9 @@ fun GkdHit.toRuleAction(): RuleAction? = when (actionType) {
  * - resetMatch == "app"：切 App 重置；否则默认按 Activity 切换重置；
  * - actionMaximum == null：不限制，但本地安全上限为 5 次；
  * - actionCd 默认 1000ms。
+ *
+ * 计数语义：查询候选（[matchCandidates]）不计数，动作真正执行成功后调用 [commit] 才计数。
+ * 这样首个候选被安全闸门否决时可以继续尝试后面的候选（fallback）。
  */
 class GkdEngine private constructor(
     private val apps: Map<String, List<CompiledGroup>>,
@@ -60,6 +65,8 @@ class GkdEngine private constructor(
 
     data class CompiledGroup(
         val name: String,
+        /** 规则包里的分类（如「全屏广告」）；null 表示未分类，不参与分类开关过滤。 */
+        val category: String?,
         val rules: List<CompiledRule>,
         val disableIfAppGroupMatch: String?,
         val excludePackages: Set<String>,
@@ -107,6 +114,11 @@ class GkdEngine private constructor(
         return true
     }
 
+    /**
+     * 兼容旧调用：返回第一条候选命中，但不计次。
+     *
+     * 动作执行成功后调用方必须调用 [commit]；需要 fallback 时改用 [matchCandidates]。
+     */
     fun match(
         packageName: String,
         activityName: String?,
@@ -114,43 +126,66 @@ class GkdEngine private constructor(
         screenBounds: Bounds,
         nowMs: Long,
         appEpoch: Long = 0L,
-    ): GkdHit? {
+    ): GkdHit? = matchCandidates(
+        packageName = packageName,
+        activityName = activityName,
+        root = root,
+        screenBounds = screenBounds,
+        nowMs = nowMs,
+        appEpoch = appEpoch,
+        limit = 1,
+    ).firstOrNull()
+
+    /**
+     * 返回当前界面上所有可执行的候选命中，按规则加载顺序排列，最多 [limit] 条。
+     *
+     * 本方法不计次：命中候选不会累加 actionMaximum，也不会刷新 actionCd 的 lastActionAt。
+     * 动作真正执行成功后，调用方必须调用 [commit] 记一次；这样第一个候选被安全闸门
+     * 否决时可以继续尝试下一个候选（fallback），而不会被误记次数。
+     *
+     * @param allowedCategories null 表示不按分类过滤；非 null 时只保留 category 在该集合内的
+     *   分组。未分类（category == null）的分组不受分类开关影响。
+     * @param blockedRuleIds 用户单条屏蔽的 ruleId 集合，匹配前直接跳过。
+     */
+    fun matchCandidates(
+        packageName: String,
+        activityName: String?,
+        root: NodeSnapshot,
+        screenBounds: Bounds,
+        nowMs: Long,
+        appEpoch: Long = 0L,
+        allowedCategories: Set<String>? = null,
+        blockedRuleIds: Set<String> = emptySet(),
+        /** 允许在 activityName 未知时不过滤 activityIds（内广兜底；调用方需自行加安全校验）。 */
+        allowUnknownActivity: Boolean = false,
+        limit: Int = 5,
+    ): List<GkdHit> {
+        if (limit <= 0) return emptyList()
         if (states.size > 4096) states.clear()
         val groups = ArrayList<CompiledGroup>(4)
         apps[packageName]?.let { groups += it }
         for (g in globals) if (globalApplies(g, packageName)) groups += g
 
+        val hits = ArrayList<GkdHit>(limit.coerceAtMost(8))
         val index by lazy(LazyThreadSafetyMode.NONE) { GkdSnapshotIndex(root) }
 
         for (group in groups) {
+            if (allowedCategories != null && group.category != null && group.category !in allowedCategories) {
+                continue
+            }
             for (rule in group.rules) {
-                if (!activityAllowed(rule, activityName)) continue
+                if (hits.size >= limit) return hits
+                if (rule.id in blockedRuleIds) continue
+                if (!activityAllowed(rule, activityName, allowUnknownActivity)) continue
 
-                val session = packageName + "#" + appEpoch
-                val token = if (rule.resetMatch == "app") session else session + "|" + (activityName ?: "")
                 val stateKey = packageName + "|" + rule.id
-                val state = states.getOrPut(stateKey) { RuleState(token, 0, 0L, nowMs) }
-                if (state.token != token) {
-                    state.token = token
-                    state.count = 0
-                    state.lastActionAt = 0L
-                    state.since = nowMs
-                }
-                rule.matchTime?.let { limit ->
-                    if (nowMs - state.since > limit) continue
-                }
-                val maximum = rule.actionMaximum ?: SAFETY_MAX_ACTIONS
-                if (state.count >= maximum) continue
-                if (rule.actionCd > 0 && state.lastActionAt > 0 && nowMs - state.lastActionAt < rule.actionCd) {
-                    continue
-                }
+                val state = prepareState(stateKey, packageName, activityName, rule, appEpoch, nowMs)
+                if (!withinLimits(rule, state, nowMs)) continue
 
                 val target = matchRule(rule, index) ?: continue
                 val action = mapAction(rule, target, screenBounds) ?: continue
 
-                state.count++
-                state.lastActionAt = nowMs
-                return GkdHit(
+                hits += GkdHit(
                     ruleId = rule.id,
                     groupName = group.name,
                     actionType = action.type,
@@ -158,18 +193,65 @@ class GkdEngine private constructor(
                     tapXRatio = action.xRatio,
                     tapYRatio = action.yRatio,
                     actionCd = rule.actionCd,
+                    stateKey = stateKey,
                 )
             }
         }
-        return null
+        return hits
     }
 
-    private fun activityAllowed(rule: CompiledRule, activityName: String?): Boolean {
+    /** 记录一次真正执行了的动作：count++ 并刷新 lastActionAt，供 actionMaximum / actionCd 使用。 */
+    fun commit(hit: GkdHit, nowMs: Long) {
+        if (states.size > 4096) states.clear()
+        val state = states.getOrPut(hit.stateKey) { RuleState("", 0, 0L, nowMs) }
+        state.count++
+        state.lastActionAt = nowMs
+    }
+
+    /** 取出规则状态；session token 变化（切 App / 切 Activity / epoch 变化）时重置计数。 */
+    private fun prepareState(
+        stateKey: String,
+        packageName: String,
+        activityName: String?,
+        rule: CompiledRule,
+        appEpoch: Long,
+        nowMs: Long,
+    ): RuleState {
+        val session = packageName + "#" + appEpoch
+        val token = if (rule.resetMatch == "app") session else session + "|" + (activityName ?: "")
+        val state = states.getOrPut(stateKey) { RuleState(token, 0, 0L, nowMs) }
+        if (state.token != token) {
+            state.token = token
+            state.count = 0
+            state.lastActionAt = 0L
+            state.since = nowMs
+        }
+        return state
+    }
+
+    /** 按已 commit 的状态检查 matchTime / actionMaximum / actionCd。 */
+    private fun withinLimits(rule: CompiledRule, state: RuleState, nowMs: Long): Boolean {
+        rule.matchTime?.let { matchTime ->
+            if (nowMs - state.since > matchTime) return false
+        }
+        val maximum = rule.actionMaximum ?: SAFETY_MAX_ACTIONS
+        if (state.count >= maximum) return false
+        if (rule.actionCd > 0 && state.lastActionAt > 0 && nowMs - state.lastActionAt < rule.actionCd) {
+            return false
+        }
+        return true
+    }
+
+    private fun activityAllowed(rule: CompiledRule, activityName: String?, allowUnknown: Boolean): Boolean {
         if (activityName != null && rule.excludeActivityIds.any { activityMatches(activityName, it) }) {
             return false
         }
+        if (activityName == null && allowUnknown && rule.excludeActivityIds.isNotEmpty()) {
+            // activity 未知时无法证明“不在排除列表”，对带 exclude 的规则 fail-closed。
+            return false
+        }
         if (rule.activityIds.isEmpty()) return true
-        if (activityName == null) return false
+        if (activityName == null) return allowUnknown
         return rule.activityIds.any { activityMatches(activityName, it) }
     }
 
@@ -210,7 +292,7 @@ class GkdEngine private constructor(
 
     companion object {
         private const val DEFAULT_ACTION_CD = 1_000L
-        private const val SAFETY_MAX_ACTIONS = 5
+        private const val SAFETY_MAX_ACTIONS = 10
         private val json = Json { ignoreUnknownKeys = true }
 
         data class LoadResult(val engine: GkdEngine?, val error: String?)
@@ -271,6 +353,7 @@ class GkdEngine private constructor(
                 if (rules.isEmpty()) return null
                 return CompiledGroup(
                     name = group.name,
+                    category = group.category,
                     rules = rules,
                     disableIfAppGroupMatch = disableIf,
                     excludePackages = excludes.toSet(),

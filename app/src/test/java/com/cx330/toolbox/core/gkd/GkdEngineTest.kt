@@ -6,6 +6,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GkdEngineTest {
@@ -142,15 +143,23 @@ class GkdEngineTest {
         """.trimIndent()
         val engine = GkdEngine.load(json)
         assertNotNull(engine)
+        val gkd = engine!!
         val root = tree()
-        val first = engine!!.match("com.test", null, root, root.bounds, 1_000L)
+        val first = gkd.match("com.test", null, root, root.bounds, 1_000L)
         assertNotNull(first)
-        assertEquals("gkd:开屏广告#0", first!!.ruleId)
-        // actionMaximum=1：同一 App 内第二次不应再命中
-        val second = engine.match("com.test", null, root, root.bounds, 1_100L)
-        assertNull(second)
+        val firstHit = first!!
+        assertEquals("gkd:开屏广告#0", firstHit.ruleId)
+        // 只查询候选、不 commit：次数不增加，仍应返回
+        assertEquals(1, gkd.matchCandidates("com.test", null, root, root.bounds, 1_100L).size)
+        // actionMaximum=1：commit 之后，同一 App 内第二次不应再命中
+        gkd.commit(firstHit, 1_200L)
+        assertNull(gkd.match("com.test", null, root, root.bounds, 1_300L))
         // 前台会话 epoch 变化 = 重新进入 App，app 级次数必须重置
-        assertNotNull(engine.match("com.test", null, root, root.bounds, 1_200L, appEpoch = 2L))
+        val nextSession = gkd.matchCandidates("com.test", null, root, root.bounds, 1_400L, appEpoch = 2L)
+        assertEquals(1, nextSession.size)
+        // epoch 变化后再次 commit 才重新计数
+        gkd.commit(nextSession.single(), 1_500L)
+        assertNull(gkd.match("com.test", null, root, root.bounds, 1_600L, appEpoch = 2L))
     }
 
     @Test
@@ -171,9 +180,151 @@ class GkdEngineTest {
         """.trimIndent()
         val engine = GkdEngine.load(json)
         assertNotNull(engine)
+        val gkd = engine!!
         val root = tree()
-        assertNotNull(engine!!.match("com.test", "com.test.MainActivity", root, root.bounds, 1_000L))
-        assertNull(engine.match("com.test", "com.test.MainActivity", root, root.bounds, 1_100L))
-        assertNotNull(engine.match("com.test", "com.test.MainActivity", root, root.bounds, 1_600L))
+        val first = gkd.match("com.test", "com.test.MainActivity", root, root.bounds, 1_000L)
+        assertNotNull(first)
+        gkd.commit(first!!, 1_000L)
+        assertNull(gkd.match("com.test", "com.test.MainActivity", root, root.bounds, 1_100L))
+        val third = gkd.match("com.test", "com.test.MainActivity", root, root.bounds, 1_600L)
+        assertNotNull(third)
+        gkd.commit(third!!, 1_600L)
+        assertNull(gkd.match("com.test", "com.test.MainActivity", root, root.bounds, 1_700L))
+    }
+
+    @Test
+    fun `候选命中不计数，commit 后才计数`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[{
+              "key":0,"name":"开屏广告-测试","resetMatch":"app","actionMaximum":1,
+              "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]
+            }]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val gkd = engine!!
+        val root = tree()
+        val first = gkd.matchCandidates("com.test", null, root, root.bounds, 1_000L)
+        assertEquals(1, first.size)
+        // 两次 matchCandidates 都不 commit：候选不计数，仍可返回
+        val second = gkd.matchCandidates("com.test", null, root, root.bounds, 1_100L)
+        assertEquals(1, second.size)
+        // 真正执行动作后 commit，才计入 actionMaximum
+        gkd.commit(first.single(), 1_200L)
+        assertTrue(gkd.matchCandidates("com.test", null, root, root.bounds, 1_300L).isEmpty())
+    }
+
+    @Test
+    fun `blockedRuleIds 会跳过指定规则`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[{
+              "key":0,"name":"全屏广告-测试","resetMatch":"activity",
+              "rules":[
+                {"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"},
+                {"key":1,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}
+              ]
+            }]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val gkd = engine!!
+        val root = tree()
+
+        fun candidates(blocked: Set<String>): List<String> = gkd.matchCandidates(
+            "com.test", "com.test.MainActivity", root, root.bounds, 1_000L,
+            blockedRuleIds = blocked,
+        ).map { it.ruleId }
+
+        assertEquals(
+            listOf("gkd:全屏广告-测试#0", "gkd:全屏广告-测试#1"),
+            candidates(emptySet()),
+        )
+        assertEquals(listOf("gkd:全屏广告-测试#0"), candidates(setOf("gkd:全屏广告-测试#1")))
+        assertEquals(listOf("gkd:全屏广告-测试#1"), candidates(setOf("gkd:全屏广告-测试#0")))
+        assertTrue(candidates(setOf("gkd:全屏广告-测试#0", "gkd:全屏广告-测试#1")).isEmpty())
+    }
+
+    @Test
+    fun `allowedCategories 只保留允许的分类`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[
+              {"key":0,"name":"开屏广告-测试","category":"开屏广告","resetMatch":"activity",
+               "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]},
+              {"key":1,"name":"全屏广告-测试","category":"全屏广告","resetMatch":"activity",
+               "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]},
+              {"key":2,"name":"未分类-测试","resetMatch":"activity",
+               "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}]}
+            ]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val gkd = engine!!
+        val root = tree()
+
+        fun groups(allowed: Set<String>?): List<String> = gkd.matchCandidates(
+            "com.test", "com.test.MainActivity", root, root.bounds, 1_000L,
+            allowedCategories = allowed,
+        ).map { it.groupName }
+
+        // null = 不过滤
+        assertEquals(listOf("开屏广告-测试", "全屏广告-测试", "未分类-测试"), groups(null))
+        assertEquals(listOf("开屏广告-测试", "未分类-测试"), groups(setOf("开屏广告")))
+        assertEquals(listOf("全屏广告-测试", "未分类-测试"), groups(setOf("全屏广告", "分段广告")))
+        // 未分类规则不参与分类开关过滤（始终保持启用）
+        assertEquals(listOf("未分类-测试"), groups(emptySet()))
+    }
+
+    @Test
+    fun `limit 限制候选数量`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[{
+              "key":0,"name":"全屏广告-测试","resetMatch":"activity",
+              "rules":[
+                {"key":0,"matches":["[text*=\"跳过\"]"],"action":"clickNode"},
+                {"key":1,"matches":["[text*=\"跳过\"]"],"action":"clickNode"},
+                {"key":2,"matches":["[text*=\"跳过\"]"],"action":"clickNode"}
+              ]
+            }]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val gkd = engine!!
+        val root = tree()
+
+        fun count(limit: Int): Int = gkd.matchCandidates(
+            "com.test", "com.test.MainActivity", root, root.bounds, 1_000L,
+            limit = limit,
+        ).size
+
+        assertEquals(3, count(5))
+        assertEquals(2, count(2))
+        assertEquals(1, count(1))
+        assertEquals(0, count(0))
+        assertEquals(0, count(-1))
+    }
+
+    @Test
+    fun `未知 activity 时排除列表规则必须 fail-closed`() {
+        val json = """
+            {"apps":[{"pkg":"com.test","groups":[{
+              "key":0,"name":"全屏广告-测试","resetMatch":"activity",
+              "rules":[{"key":0,"matches":["[text*=\"跳过\"]"],"excludeActivityIds":[".PayActivity"]}]
+            }]}]}
+        """.trimIndent()
+        val engine = GkdEngine.load(json)
+        assertNotNull(engine)
+        val root = tree()
+        assertTrue(
+            engine!!.matchCandidates(
+                "com.test", null, root, root.bounds, 1_000L,
+                allowUnknownActivity = true,
+            ).isEmpty(),
+        )
+        assertNotNull(
+            engine.matchCandidates(
+                "com.test", "com.test.MainActivity", root, root.bounds, 1_100L,
+                allowUnknownActivity = true,
+            ).firstOrNull(),
+        )
     }
 }

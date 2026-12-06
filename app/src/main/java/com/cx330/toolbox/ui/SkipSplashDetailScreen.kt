@@ -84,6 +84,9 @@ fun SkipSplashDetailScreen(
     var serviceEnabled by remember { mutableStateOf(AccessibilityUtils.isServiceEnabled(context)) }
     var moduleEnabled by remember { mutableStateOf(config.isModuleEnabled("skip_splash")) }
     var inAppAds by remember { mutableStateOf(config.inAppAdsEnabled) }
+    var inAppCategories by remember { mutableStateOf(config.enabledInAppCategories) }
+    var pausedUntil by remember { mutableStateOf(config.pausedUntil) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var hits by remember { mutableStateOf(RecentHits.snapshot()) }
     var lastEventAgo by remember { mutableStateOf(-1L) }
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -121,6 +124,9 @@ fun SkipSplashDetailScreen(
             serviceEnabled = AccessibilityUtils.isServiceEnabled(context)
             moduleEnabled = config.isModuleEnabled("skip_splash")
             inAppAds = config.inAppAdsEnabled
+            inAppCategories = config.enabledInAppCategories
+            pausedUntil = config.pausedUntil
+            nowMs = System.currentTimeMillis()
             hits = RecentHits.snapshot()
             lastEventAgo = ServiceHealth.lastEventAgoMs()
             delay(1_000L)
@@ -212,6 +218,56 @@ fun SkipSplashDetailScreen(
                     checked = inAppAds,
                     onCheckedChange = { inAppAds = it; config.inAppAdsEnabled = it },
                 )
+                if (inAppAds) {
+                    val categories = listOf(
+                        "局部广告" to "局部（悬浮/横幅）",
+                        "全屏广告" to "全屏（弹窗/暂停页）",
+                        "分段广告" to "分段（信息流卡片）",
+                    )
+                    Text(
+                        "内广分类",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = JournalColors.inkSoft,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    categories.forEach { (category, label) ->
+                        SwitchRow(
+                            title = label,
+                            subtitle = "关闭后这类内广不再判定",
+                            checked = category in inAppCategories,
+                            onCheckedChange = { checked ->
+                                config.setInAppCategoryEnabled(category, checked)
+                                inAppCategories = config.enabledInAppCategories
+                            },
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            if (pausedUntil > nowMs) {
+                                "已暂停，约 " + ((pausedUntil - nowMs) / 1000) + " 秒后恢复"
+                            } else {
+                                "误点时可以先暂停 10 分钟"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = JournalColors.inkSoft,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (pausedUntil > nowMs) {
+                            TextButton(onClick = {
+                                config.resumeNow()
+                                pausedUntil = 0L
+                            }) { Text("立即恢复", color = JournalColors.caramel) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                config.pauseFor(10)
+                                pausedUntil = config.pausedUntil
+                            }) { Text("暂停 10 分钟", color = JournalColors.ink) }
+                        }
+                    }
+                }
             }
         }
 

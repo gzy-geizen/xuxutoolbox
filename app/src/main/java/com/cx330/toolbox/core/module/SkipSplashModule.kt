@@ -35,29 +35,33 @@ class SkipSplashModule(
     ): List<ModuleDecision> {
         if (tree == null) return emptyList()
 
-        val gkdHit = gkdProvider()?.match(
+        val gkd = gkdProvider()
+        val gkdHits = gkd?.matchCandidates(
             packageName = context.packageName,
             activityName = context.activityName,
             root = tree,
             screenBounds = tree.bounds,
             nowMs = SystemClock.uptimeMillis(),
             appEpoch = event.sessionEpoch,
-        )
-        if (gkdHit != null) {
-            return listOf(
+            blockedRuleIds = event.blockedRuleIds,
+        ).orEmpty()
+        if (gkdHits.isNotEmpty()) {
+            return gkdHits.mapNotNull { gkdHit ->
+                val action = gkdHit.toRuleAction() ?: return@mapNotNull null
                 ModuleDecision(
                     moduleId = id,
                     ruleId = gkdHit.ruleId,
                     priority = GKD_PRIORITY,
                     node = gkdHit.node,
-                    action = gkdHit.toRuleAction() ?: return emptyList(),
+                    action = action,
                     guard = Guard(
                         cooldownMs = if (gkdHit.actionCd > 0) gkdHit.actionCd else Guard().cooldownMs,
                         maxActionsPerWindow = 1,
                     ),
                     source = "gkd",
-                ),
-            )
+                    onExecuted = { gkd?.commit(gkdHit, SystemClock.uptimeMillis()) },
+                )
+            }
         }
 
         val engine = engineProvider() ?: return emptyList()

@@ -63,6 +63,7 @@ class MyAccessibilityService : AccessibilityService() {
             enabled = { moduleId -> configStore.isModuleEnabled(moduleId) },
         )
         pipeline = SplashPipeline(this, { moduleManager }, { gkdInAppEngine })
+        pipeline?.scanCurrentAppSoon()
 
         // HyperOS 会冻结普通后台进程，用前台服务把优先级抬起来（S4 实测需要）。
         // 前台服务起不来时（Android 12+ 后台限制）退回普通常驻通知。

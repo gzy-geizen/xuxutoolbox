@@ -24,6 +24,11 @@ object Diagnostics {
         val clickCount: Long,
         val gatedCount: Long,
         val noCandidateCount: Long,
+        val inAppScans: Long,
+        val inAppHits: Long,
+        val inAppNoHit: Long,
+        val inAppGated: Long,
+        val lastInAppReason: String?,
         val perRule: Map<String, Int>,
         val perPackage: Map<String, Int>,
     )
@@ -34,6 +39,11 @@ object Diagnostics {
     private var clickCount = 0L
     private var gatedCount = 0L
     private var noCandidateCount = 0L
+    private var inAppScans = 0L
+    private var inAppHits = 0L
+    private var inAppNoHit = 0L
+    private var inAppGated = 0L
+    private var lastInAppReason: String? = null
     private val perRule = HashMap<String, Int>()
     private val perPackage = HashMap<String, Int>()
     private val startedAt = System.currentTimeMillis()
@@ -46,6 +56,29 @@ object Diagnostics {
     @Synchronized
     fun onNoCandidate() {
         noCandidateCount++
+    }
+
+    @Synchronized
+    fun onInAppScan() {
+        inAppScans++
+    }
+
+    @Synchronized
+    fun onInAppHit(packageName: String, ruleId: String) {
+        inAppHits++
+        lastInAppReason = "hit pkg=$packageName rule=$ruleId"
+    }
+
+    @Synchronized
+    fun onInAppNoHit(packageName: String, nodeCount: Int) {
+        inAppNoHit++
+        lastInAppReason = "no_hit pkg=$packageName nodes=$nodeCount"
+    }
+
+    @Synchronized
+    fun onInAppGated(packageName: String, ruleId: String, reason: String) {
+        inAppGated++
+        lastInAppReason = "gated pkg=$packageName rule=$ruleId reason=$reason"
     }
 
     @Synchronized
@@ -79,6 +112,11 @@ object Diagnostics {
         clickCount = clickCount,
         gatedCount = gatedCount,
         noCandidateCount = noCandidateCount,
+        inAppScans = inAppScans,
+        inAppHits = inAppHits,
+        inAppNoHit = inAppNoHit,
+        inAppGated = inAppGated,
+        lastInAppReason = lastInAppReason,
         perRule = perRule.toMap(),
         perPackage = perPackage.toMap(),
     )
@@ -91,6 +129,11 @@ object Diagnostics {
         clickCount = 0L
         gatedCount = 0L
         noCandidateCount = 0L
+        inAppScans = 0L
+        inAppHits = 0L
+        inAppNoHit = 0L
+        inAppGated = 0L
+        lastInAppReason = null
         perRule.clear()
         perPackage.clear()
     }
@@ -105,8 +148,10 @@ object Diagnostics {
         builder.appendLine("统计起点：${format.format(Date(startedAt))}")
         builder.appendLine(
             "窗口事件=${totalWindowEvents} 候选=${candidateCount} " +
-                "点击=${clickCount} 被拦截=${gatedCount} 无候选=${noCandidateCount}",
+                "点击=${clickCount} 被拦截=${gatedCount} 无候选=${noCandidateCount} " +
+                "内广扫描=${inAppScans} 内广命中=${inAppHits} 内广无命中=${inAppNoHit} 内广拦截=${inAppGated}",
         )
+        builder.appendLine("最近内广=" + (lastInAppReason ?: "-"))
         builder.appendLine("--- 按规则 ---")
         perRule.entries.sortedByDescending { it.value }.forEach { (rule, count) ->
             builder.appendLine("$rule: $count")

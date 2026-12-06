@@ -223,6 +223,32 @@ for (const app of sub.apps || []) {
   apps.push({ pkg: app.id, name: app.name || null, groups });
 }
 
+// 手工兜底：腾讯视频暂停广告常见「可点击容器 > 非 clickable 的关闭广告文案」，
+// 原订阅只有「文案节点自身 clickable」的规则；这里补一条无 activityIds 的低风险规则。
+const QQLIVE_PAUSE_DESCENDANT = {
+  key: 21,
+  name: '暂停广告-容器后代关闭文案',
+  category: '全屏广告',
+  matches: ['@[clickable=true] <<n [text^="关闭广告"]'],
+  action: 'clickNode',
+};
+const MANUAL_QQLIVE_PAUSE_RULE = {
+  key: 20,
+  name: '暂停广告-容器>关闭文案',
+  category: '全屏广告',
+  matches: ['@[clickable=true] > [text^="关闭广告"]'],
+  action: 'clickNode',
+};
+if (profile === 'inapp') {
+  const qqlive = apps.find((app) => app.pkg === 'com.tencent.qqlive');
+  const group = qqlive?.groups.find((g) => g.name === '全屏广告-视频播放时的广告');
+  if (group && !group.rules.some((r) => r.key === MANUAL_QQLIVE_PAUSE_RULE.key)) {
+    group.rules.push(MANUAL_QQLIVE_PAUSE_RULE);
+    group.rules.push(QQLIVE_PAUSE_DESCENDANT);
+    report.kept += 2;
+  }
+}
+
 const bundle = {
   format: profile === 'inapp' ? 'xuxutoolbox-gkd-inapp' : 'xuxutoolbox-gkd-splash',
   formatVersion: 1,
