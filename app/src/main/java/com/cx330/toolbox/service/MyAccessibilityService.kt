@@ -213,6 +213,8 @@ class MyAccessibilityService : AccessibilityService() {
         private var instance: MyAccessibilityService? = null
 
         /** 返回是否成功加载出新引擎；失败时 UI 应提示“需重启无障碍”。 */
+        fun isConnected(): Boolean = instance != null
+
         fun requestReload(): Boolean {
             val svc = instance ?: return false
             svc.reloadRules()

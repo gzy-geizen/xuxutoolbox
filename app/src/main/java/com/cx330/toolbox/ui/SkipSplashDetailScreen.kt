@@ -6,6 +6,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,13 +57,18 @@ import androidx.compose.ui.unit.sp
 import com.cx330.toolbox.core.debug.Hit
 import com.cx330.toolbox.core.debug.RecentHits
 import com.cx330.toolbox.core.health.ServiceHealth
+import com.cx330.toolbox.core.health.ServiceRepair
 import com.cx330.toolbox.data.ConfigStore
 import com.cx330.toolbox.keepalive.DisconnectNotifier
 import com.cx330.toolbox.keepalive.KeepAliveGuide
 import com.cx330.toolbox.keepalive.KeepAliveIntents
+import com.cx330.toolbox.service.MyAccessibilityService
 import com.cx330.toolbox.notify.NotificationHelper
 import com.cx330.toolbox.util.AccessibilityUtils
 import java.text.SimpleDateFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -81,12 +89,17 @@ fun SkipSplashDetailScreen(
 ) {
     val context = LocalContext.current
     val config = remember { ConfigStore(context) }
-    var serviceEnabled by remember { mutableStateOf(AccessibilityUtils.isServiceEnabled(context)) }
+    var serviceEnabled by remember {
+        mutableStateOf(AccessibilityUtils.isServiceEnabled(context) || MyAccessibilityService.isConnected())
+    }
     var moduleEnabled by remember { mutableStateOf(config.isModuleEnabled("skip_splash")) }
     var inAppAds by remember { mutableStateOf(config.inAppAdsEnabled) }
     var inAppCategories by remember { mutableStateOf(config.enabledInAppCategories) }
     var pausedUntil by remember { mutableStateOf(config.pausedUntil) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val repairScope = rememberCoroutineScope()
+    var repairing by remember { mutableStateOf(false) }
+    var repairReport by remember { mutableStateOf<ServiceRepair.Report?>(null) }
     var hits by remember { mutableStateOf(RecentHits.snapshot()) }
     var lastEventAgo by remember { mutableStateOf(-1L) }
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -121,7 +134,7 @@ fun SkipSplashDetailScreen(
 
     LaunchedEffect(Unit) {
         while (true) {
-            serviceEnabled = AccessibilityUtils.isServiceEnabled(context)
+            serviceEnabled = AccessibilityUtils.isServiceEnabled(context) || MyAccessibilityService.isConnected()
             moduleEnabled = config.isModuleEnabled("skip_splash")
             inAppAds = config.inAppAdsEnabled
             inAppCategories = config.enabledInAppCategories
@@ -311,6 +324,47 @@ fun SkipSplashDetailScreen(
                 WarnNote(hint)
                 TextButton(onClick = { openNotificationSettings(context) }) {
                     Text("去通知设置", color = JournalColors.caramel)
+                }
+            }
+        }
+
+        Button(
+            onClick = {
+                if (repairing) return@Button
+                repairing = true
+                repairReport = null
+                repairScope.launch {
+                    val report = withContext(Dispatchers.IO) { ServiceRepair.repair(context) }
+                    repairReport = report
+                    repairing = false
+                    serviceEnabled = AccessibilityUtils.isServiceEnabled(context) || MyAccessibilityService.isConnected()
+                    if (report.requestNotification) requestOngoingNotification()
+                    if (report.requestBattery) requestIgnoreBattery(context)
+                    if (report.openAccessibility) AccessibilityUtils.openAccessibilitySettings(context)
+                }
+            },
+            enabled = !repairing,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = JournalColors.caramel,
+                contentColor = JournalColors.onCaramel,
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (repairing) "正在检查并修复…" else "一键修复")
+        }
+
+        repairReport?.let { report ->
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = JournalColors.paper.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, JournalColors.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(report.headline, style = MaterialTheme.typography.titleSmall, color = JournalColors.ink)
+                    report.fixed.forEach { Text("✓ " + it, style = MaterialTheme.typography.bodySmall, color = JournalColors.inkSoft) }
+                    report.needsAction.forEach { Text("! " + it, style = MaterialTheme.typography.bodySmall, color = JournalColors.danger) }
                 }
             }
         }
@@ -527,4 +581,21 @@ private fun openNotificationSettings(context: Context) {
         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     runCatching { context.startActivity(appNotificationSettings) }
         .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+}
+
+private fun requestIgnoreBattery(context: Context) {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+    if (pm.isIgnoringBatteryOptimizations(context.packageName)) return
+    val request = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:" + context.packageName),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(request) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
 }

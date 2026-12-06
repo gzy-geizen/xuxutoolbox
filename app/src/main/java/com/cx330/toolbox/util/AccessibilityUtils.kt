@@ -23,14 +23,24 @@ object AccessibilityUtils {
 
     /** 服务是否已被用户在系统设置中开启并连接。 */
     fun isServiceEnabled(context: Context): Boolean {
-        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-            ?: return false
         val expected = serviceComponent(context)
-        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-            .any { info ->
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val fromManager = manager?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            ?.any { info ->
                 val si = info.resolveInfo?.serviceInfo ?: return@any false
                 si.packageName == expected.packageName && si.name == expected.className
-            }
+            } == true
+        if (fromManager) return true
+        // MIUI/HyperOS 下 AccessibilityManager 偶尔返回旧缓存；用系统设置字符串兜底，
+        // 否则服务实际已连接，界面仍显示“未开启”，一键修复也会误跳设置页。
+        val raw = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        return raw.split(':').any { token ->
+            val component = ComponentName.unflattenFromString(token) ?: return@any false
+            component.packageName == expected.packageName && component.className == expected.className
+        }
     }
 
     /** 跳转系统「无障碍」设置页，让用户手动开启服务。 */

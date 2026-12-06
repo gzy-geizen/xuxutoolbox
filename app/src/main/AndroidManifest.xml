@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- S9：重启后重新排健康检查 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 一键修复：请求把本 App 加入「不限制省电」；个人自用，不上架商店 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- S8：包可见性。只声明需要的两类查询，不申请 QUERY_ALL_PACKAGES。
          1) 有启动图标的应用 → 应用列表 / 开屏广告目标集合
